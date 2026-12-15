@@ -1,0 +1,244 @@
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { UserRound, Plus } from 'lucide-react'
+import { Card, PageHeader, Avatar } from '../components/ui.jsx'
+import { stats, timeline, recentActivity } from '../data/mock.js'
+
+const TRACK_MIN = 480 // 9 AM -> 5 PM
+
+const statusStyles = {
+  running: 'bg-brand-500',
+  completed: 'bg-success',
+  failed: 'bg-danger',
+}
+
+const dotStyles = {
+  running: 'bg-brand-500',
+  warning: 'bg-warning',
+  completed: 'bg-success',
+  failed: 'bg-danger',
+}
+
+function StatCard({ label, value, valueClass, note }) {
+  return (
+    <Card className="px-5 py-4">
+      <div className="text-[13.5px] text-slate-500">{label}</div>
+      <div className={`mt-1.5 text-[34px] font-bold leading-none ${valueClass}`}>
+        {value}
+      </div>
+      <div className="mt-2.5 text-[13px] text-slate-500">{note}</div>
+    </Card>
+  )
+}
+
+export default function Dashboard() {
+  const navigate = useNavigate()
+  const [prompt, setPrompt] = useState('')
+  const [agent, setAgent] = useState('Project Manager Agent')
+  const [flash, setFlash] = useState('')
+
+  // Simulated live counters until the WebSocket channel lands in Phase 3.
+  const [running, setRunning] = useState(stats.runningTasks)
+  const [activity, setActivity] = useState(recentActivity)
+
+  useEffect(() => {
+    let nextId = 100
+    let value = stats.runningTasks
+    const id = setInterval(() => {
+      const next = value === 5 ? 3 : value + 1
+      value = next
+      setRunning(next)
+      setActivity((list) =>
+        [
+          {
+            id: (nextId += 1),
+            text:
+              next > stats.runningTasks
+                ? `Browser Agent opened page ${next + 2} of 5`
+                : 'Browser Agent finished a page pass',
+            time: 'just now',
+            tone: 'running',
+          },
+          ...list,
+        ].slice(0, 5),
+      )
+    }, 8000)
+    return () => clearInterval(id)
+  }, [])
+
+  function runTask(e) {
+    e.preventDefault()
+    if (!prompt.trim()) return
+    setFlash('Task queued — the plan will appear before it runs.')
+    setTimeout(() => setFlash(''), 3500)
+    navigate('/tasks/rust-frameworks-report')
+  }
+
+  return (
+    <div className="px-8 py-7">
+      <PageHeader
+        title="Dashboard"
+        subtitle="Everything your agents are doing, in one place."
+        actions={
+          <>
+            <button
+              onClick={() => navigate('/agents/new')}
+              className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-[14px] font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+            >
+              New agent
+            </button>
+            <Avatar letter={<UserRound size={16} />} className="h-9 w-9" />
+          </>
+        }
+      />
+
+      {/* Quick task */}
+      <Card className="mb-5 px-6 py-5">
+        <h2 className="mb-3.5 text-[15.5px] font-semibold text-slate-900">
+          Quick task
+        </h2>
+        <form onSubmit={runTask}>
+          <textarea
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            rows={2}
+            placeholder="Research the latest Rust frameworks, compare the top five, prepare a report and save it to my computer."
+            className="w-full resize-none rounded-lg border border-slate-200 bg-slate-50/60 px-4 py-3.5 text-[14.5px] text-slate-700 placeholder:text-slate-500 focus:border-brand-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-100"
+          />
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <label className="text-[14px] text-slate-600">Assign to</label>
+            <select
+              value={agent}
+              onChange={(e) => setAgent(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-[14px] text-slate-800 focus:border-brand-500 focus:outline-none"
+            >
+              <option>Project Manager Agent</option>
+              <option>Research Agent</option>
+              <option>Browser Agent</option>
+              <option>Data Analyst Agent</option>
+              <option>Document Agent</option>
+            </select>
+            <span className="text-[13px] text-slate-500">
+              Payments, deletions and form submissions will ask for your approval.
+            </span>
+            <button
+              type="submit"
+              className="ml-auto rounded-lg bg-brand-600 px-5 py-2.5 text-[14px] font-semibold text-white shadow-sm hover:bg-brand-700"
+            >
+              Run task
+            </button>
+          </div>
+          {flash ? (
+            <p className="mt-3 text-[13px] font-medium text-success">{flash}</p>
+          ) : null}
+        </form>
+      </Card>
+
+      {/* Stats */}
+      <div className="mb-5 grid grid-cols-4 gap-5">
+        <StatCard
+          label="Active agents"
+          value={stats.activeAgents}
+          valueClass="text-slate-900"
+          note={`${stats.agentsWorking} working now`}
+        />
+        <StatCard
+          label="Running tasks"
+          value={running}
+          valueClass="text-slate-900"
+          note={`${stats.waitingApproval} waiting for approval`}
+        />
+        <StatCard
+          label="Completed tasks"
+          value={stats.completedTasks}
+          valueClass="text-success"
+          note="This month"
+        />
+        <StatCard
+          label="Failed tasks"
+          value={stats.failedTasks}
+          valueClass="text-danger"
+          note="Review and retry"
+        />
+      </div>
+
+      {/* Timeline + activity */}
+      <div className="grid grid-cols-[1.55fr_1fr] gap-5">
+        <Card className="px-6 py-5">
+          <div className="mb-5 flex items-center justify-between">
+            <h2 className="text-[15.5px] font-semibold text-slate-900">
+              Task execution timeline
+            </h2>
+            <span className="text-[13px] text-slate-500">Today</span>
+          </div>
+
+          <div className="space-y-3.5">
+            {timeline.map((row) => (
+              <div key={row.label} className="flex items-center gap-4">
+                <div className="w-[175px] shrink-0 truncate text-[13.5px] text-slate-700">
+                  {row.label}
+                </div>
+                <div className="relative h-3 flex-1 rounded-full bg-slate-100">
+                  <div
+                    className={`absolute top-0 h-3 rounded-full ${statusStyles[row.status]}`}
+                    style={{
+                      left: `${(row.start / TRACK_MIN) * 100}%`,
+                      width: `${((row.end - row.start) / TRACK_MIN) * 100}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-5 flex items-center gap-4 pl-[191px] text-[12.5px] text-slate-500">
+            {['9 AM', '11 AM', '1 PM', '3 PM', '5 PM'].map((t) => (
+              <span key={t} className="flex-1">
+                {t}
+              </span>
+            ))}
+            <span className="w-0 flex-none" />
+          </div>
+
+          <div className="mt-4 flex items-center gap-5 text-[13px] text-slate-600">
+            <span className="flex items-center gap-2">
+              <span className="h-2.5 w-2.5 rounded-full bg-brand-500" />
+              Running
+            </span>
+            <span className="flex items-center gap-2">
+              <span className="h-2.5 w-2.5 rounded-full bg-success" />
+              Completed
+            </span>
+            <span className="flex items-center gap-2">
+              <span className="h-2.5 w-2.5 rounded-full bg-danger" />
+              Failed
+            </span>
+          </div>
+        </Card>
+
+        <Card className="px-6 py-5">
+          <h2 className="mb-4 text-[15.5px] font-semibold text-slate-900">
+            Recent activity
+          </h2>
+          <ul className="space-y-4">
+            {activity.map((item) => (
+              <li key={item.id} className="flex gap-3">
+                <span
+                  className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                    dotStyles[item.tone]
+                  }`}
+                />
+                <div>
+                  <p className="text-[14px] leading-snug text-slate-800">
+                    {item.text}
+                  </p>
+                  <p className="mt-1 text-[12.5px] text-slate-500">{item.time}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </div>
+    </div>
+  )
+}
