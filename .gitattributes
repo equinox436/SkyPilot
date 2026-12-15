@@ -1,0 +1,223 @@
+
+# ==========================================
+# UNIVERSAL GIT ATTRIBUTES
+# ==========================================
+
+# ---------- Default ----------
+* text=auto
+
+# ---------- Text Files ----------
+*.txt text
+*.md text
+*.mdx text
+*.rst text
+*.adoc text
+*.csv text
+*.tsv text
+*.xml text
+*.json text
+*.jsonc text
+*.yaml text
+*.yml text
+*.toml text
+*.ini text
+*.cfg text
+*.conf text
+*.properties text
+*.env.example text
+*.env.sample text
+*.gitignore text
+*.gitattributes text
+*.editorconfig text
+
+# ---------- Web Development ----------
+*.html text
+*.htm text
+*.css text
+*.scss text
+*.sass text
+*.less text
+*.js text
+*.jsx text
+*.mjs text
+*.cjs text
+*.ts text
+*.tsx text
+*.vue text
+*.svelte text
+*.astro text
+*.graphql text
+*.gql text
+
+# ---------- Python ----------
+*.py text
+*.pyi text
+*.pyx text
+*.pxd text
+*.ipynb text
+*.r text
+*.R text
+
+# ---------- Java / Kotlin / Scala ----------
+*.java text
+*.kt text
+*.kts text
+*.scala text
+*.sc text
+*.gradle text
+*.gradle.kts text
+
+# ---------- C / C++ / C# ----------
+*.c text
+*.h text
+*.cc text
+*.cpp text
+*.cxx text
+*.hpp text
+*.hh text
+*.cs text
+*.fs text
+*.fsx text
+
+# ---------- Go / Rust ----------
+*.go text
+*.rs text
+*.mod text
+*.sum text
+*.toml text
+
+# ---------- PHP / Ruby ----------
+*.php text
+*.phtml text
+*.rb text
+*.rake text
+*.gemspec text
+
+# ---------- Dart / Flutter / Swift ----------
+*.dart text
+*.swift text
+*.m text
+*.mm text
+*.h text
+
+# ---------- Shell / Scripts ----------
+*.sh text
+*.bash text
+*.zsh text
+*.fish text
+*.bat text
+*.cmd text
+*.ps1 text
+*.psm1 text
+
+# ---------- DevOps / Infrastructure ----------
+Dockerfile text
+docker-compose.yml text
+*.tf text
+*.tfvars text
+*.hcl text
+*.nomad text
+*.properties text
+*.service text
+*.conf text
+*.ini text
+
+# ---------- Web Server ----------
+*.nginx text
+*.htaccess text
+*.sql text
+*.prisma text
+*.proto text
+
+# ---------- Documentation ----------
+LICENSE text
+LICENSE-* text
+NOTICE text
+CHANGELOG* text
+CONTRIBUTING* text
+AUTHORS* text
+COPYING* text
+
+# ---------- Line Endings ----------
+# LF for cross-platform development
+* text=auto eol=lf
+
+# Windows scripts may require CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# ---------- Binary Files ----------
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.avif binary
+*.bmp binary
+*.tiff binary
+*.psd binary
+*.ai binary
+*.sketch binary
+*.fig binary
+
+*.pdf binary
+*.doc binary
+*.docx binary
+*.xls binary
+*.xlsx binary
+*.ppt binary
+*.pptx binary
+
+*.zip binary
+*.tar binary
+*.gz binary
+*.rar binary
+*.7z binary
+
+*.mp3 binary
+*.wav binary
+*.ogg binary
+*.flac binary
+*.mp4 binary
+*.mov binary
+*.avi binary
+*.mkv binary
+*.webm binary
+
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.eot binary
+
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary
+*.bin binary
+*.dat binary
+*.db binary
+*.sqlite binary
+*.sqlite3 binary
+
+*.pt binary
+*.pth binary
+*.onnx binary
+*.h5 binary
+*.keras binary
+*.safetensors binary
+*.pkl binary
+*.model binary
+
+# ---------- GitHub Diff Handling ----------
+*.lock linguist-generated
+package-lock.json linguist-generated
+pnpm-lock.yaml linguist-generated
+yarn.lock linguist-generated
+Cargo.lock linguist-generated
+
+# ---------- Generated Files ----------
+dist/** linguist-generated
+build/** linguist-generated
+coverage/** linguist-generated
