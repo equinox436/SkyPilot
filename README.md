@@ -10,9 +10,19 @@ data, ready to be wired to the Rust/Axum backend.
 | Screen | Route | Plan reference |
 | --- | --- | --- |
 | Dashboard | `/dashboard` | Feature 2 — Modern AI dashboard |
+| My Agents | `/agents` | Feature 3 — Create and configure agents |
 | Create Agent | `/agents/new` | Feature 3 — Create and configure agents |
-| Task detail | `/tasks/rust-frameworks-report` | Feature 5/7 — AI plans, task monitoring |
+| Agent Marketplace | `/agents/marketplace` | Later backlog — Agent Marketplace |
+| Tasks | `/tasks` | Feature 7 — Task history and monitoring |
+| Task detail | `/tasks/:taskId` | Feature 5/7 — AI plans, task monitoring |
 | Browser Control | `/computer/browser` | Feature 6 — Browser agent, approval gate |
+| Desktop Control | `/computer/desktop` | Release 1.0 — approved file operations |
+| Activity History | `/computer/activity` | Release 1.0 — audit log viewer |
+| Workflows | `/workflows` | Release 1.0 — saved, re-runnable workflows |
+| Memory | `/memory` | Release 1.0 — agent memory |
+| Integrations | `/integrations` | Later backlog — connected services |
+| Documents | `/documents` | Feature 6 — generated documents |
+| Settings | `/settings` | Section 9/13 — limits, approvals, provider |
 
 ## Run it
 

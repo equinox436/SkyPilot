@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react'
+import { useParams } from 'react-router-dom'
 import { Check, Pause, Square } from 'lucide-react'
 import { Card, PageHeader, Spinner } from '../components/ui.jsx'
-import { taskSteps, liveLog } from '../data/mock.js'
+import { taskSteps, liveLog, taskList } from '../data/mock.js'
+
+const statusLabel = {
+  running: 'Running',
+  waiting: 'Waiting for approval',
+  completed: 'Completed',
+  failed: 'Failed',
+}
 
 const extraLog = [
   'Extracted the license of framework three',
@@ -57,6 +65,10 @@ function StepRow({ step }) {
 }
 
 export default function TaskDetail() {
+  const { taskId } = useParams()
+  const task = taskList.find((t) => t.id === taskId)
+  const title = task?.title ?? 'Research the latest Rust frameworks'
+  const status = task?.status ?? 'running'
   const [progress, setProgress] = useState(50)
   const [log, setLog] = useState(liveLog)
   const [elapsed, setElapsed] = useState(0)
@@ -87,24 +99,32 @@ export default function TaskDetail() {
   return (
     <div className="px-8 py-7">
       <PageHeader
-        breadcrumb={['Tasks', 'Rust frameworks report']}
-        title="Research the latest Rust frameworks"
+        breadcrumb={['Tasks', title]}
+        title={title}
         subtitle="Compare the top five, prepare a report and save it to my computer."
         actions={
           <>
             <span className="flex items-center gap-2 rounded-full bg-brand-50 px-3.5 py-2 text-[13.5px] font-medium text-brand-700">
               <span className="h-2 w-2 rounded-full bg-brand-500" />
-              {paused ? 'Paused' : 'Running'}
+              {paused ? 'Paused' : statusLabel[status] || 'Running'}
             </span>
-            <button
-              onClick={() => setPaused((p) => !p)}
-              className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-[14px] font-medium text-slate-700 shadow-sm hover:bg-slate-50"
-            >
-              {paused ? 'Resume' : 'Pause'}
-            </button>
-            <button className="rounded-lg border border-danger/30 bg-white px-4 py-2.5 text-[14px] font-medium text-danger shadow-sm hover:bg-red-50">
-              Stop task
-            </button>
+            {status === 'running' ? (
+              <>
+                <button
+                  onClick={() => setPaused((p) => !p)}
+                  className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-[14px] font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+                >
+                  {paused ? 'Resume' : 'Pause'}
+                </button>
+                <button className="rounded-lg border border-danger/30 bg-white px-4 py-2.5 text-[14px] font-medium text-danger shadow-sm hover:bg-red-50">
+                  Stop task
+                </button>
+              </>
+            ) : status === 'failed' ? (
+              <button className="rounded-lg bg-brand-600 px-4 py-2.5 text-[14px] font-semibold text-white shadow-sm hover:bg-brand-700">
+                Retry failed steps
+              </button>
+            ) : null}
           </>
         }
       />
@@ -113,10 +133,16 @@ export default function TaskDetail() {
       <Card className="mb-6 px-6 py-4">
         <div className="flex items-center justify-between">
           <span className="text-[14.5px] font-semibold text-slate-900">
-            Step 4 of 8
+            Step {task?.steps ?? '4 of 8'}
           </span>
           <span className="text-[14px] text-slate-600">
-            Browser Agent is visiting framework websites
+            {status === 'running'
+              ? 'Browser Agent is visiting framework websites'
+              : status === 'failed'
+                ? 'Stopped at step 4 — retry the failed step'
+                : status === 'waiting'
+                  ? 'Waiting for your approval to save the report'
+                  : 'All steps finished — report saved'}
           </span>
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100">

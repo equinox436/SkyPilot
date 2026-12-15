@@ -38,7 +38,7 @@ const groups = [
     items: [{ to: '/workflows', label: 'Workflows', icon: GitBranch }],
   },
   {
-    items: [{ to: '/tasks/rust-frameworks-report', label: 'Tasks', icon: ListChecks }],
+    items: [{ to: '/tasks', label: 'Tasks', icon: ListChecks }],
   },
   {
     items: [{ to: '/memory', label: 'Memory', icon: Brain }],

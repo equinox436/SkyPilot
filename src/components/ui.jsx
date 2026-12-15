@@ -50,6 +50,46 @@ export function Avatar({ letter = 'A', className = '' }) {
   )
 }
 
+const badgeTones = {
+  running: 'bg-brand-50 text-brand-700',
+  working: 'bg-brand-50 text-brand-700',
+  completed: 'bg-success/10 text-success',
+  failed: 'bg-danger/10 text-danger',
+  waiting: 'bg-amber-50 text-warning',
+  paused: 'bg-slate-100 text-slate-600',
+  idle: 'bg-slate-100 text-slate-600',
+  approved: 'bg-success/10 text-success',
+  denied: 'bg-danger/10 text-danger',
+  neutral: 'bg-slate-100 text-slate-600',
+}
+
+export function Badge({ tone = 'idle', children, dot = false }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12.5px] font-medium ${
+        badgeTones[tone] || badgeTones.idle
+      }`}
+    >
+      {dot ? (
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            tone === 'running' || tone === 'working'
+              ? 'bg-brand-500'
+              : tone === 'completed' || tone === 'approved'
+                ? 'bg-success'
+                : tone === 'failed' || tone === 'denied'
+                  ? 'bg-danger'
+                  : tone === 'waiting'
+                    ? 'bg-warning'
+                    : 'bg-slate-400'
+          }`}
+        />
+      ) : null}
+      {children}
+    </span>
+  )
+}
+
 export function Spinner({ className = '' }) {
   return (
     <span
