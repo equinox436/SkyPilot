@@ -1,11 +1,15 @@
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Router;
 
 use crate::state::AppState;
 
+pub mod activity;
 pub mod agents;
 pub mod auth;
+pub mod documents;
 pub mod health;
+pub mod marketplace;
+pub mod memory;
 pub mod tasks;
 pub mod users;
 
@@ -25,7 +29,17 @@ pub fn router() -> Router<AppState> {
         )
         .route("/tasks", get(tasks::list).post(tasks::create))
         .route("/tasks/{id}", get(tasks::get_one))
-        .route("/summary", get(agents::summary));
+        .route("/summary", get(agents::summary))
+        .route("/activity", get(activity::list))
+        .route("/memory", get(memory::list).post(memory::create))
+        .route("/memory/{id}", axum::routing::delete(memory::destroy))
+        .route("/documents", get(documents::list).post(documents::create))
+        .route(
+            "/documents/{id}",
+            get(documents::get_one).delete(documents::destroy),
+        )
+        .route("/marketplace", get(marketplace::list))
+        .route("/marketplace/{slug}/install", post(marketplace::install));
 
     Router::new()
         .route("/health", get(health::health))

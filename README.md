@@ -17,9 +17,11 @@ desktop/      Tauri desktop app                                  [Phase 8, plann
 ```
 
 What works end to end today: register / sign in / stay signed in (refresh
-rotation) / sign out, create-edit-delete agents, queue tasks from the dashboard,
-and see live counts and lists served by the API. Screens that still use mock data
-(marketplace, activity log, memory, documents, settings panels) are UI only.
+rotation) / sign out, create-edit-delete agents, install marketplace templates,
+queue tasks from the dashboard, store and forget memory, open and delete
+documents, and see live counts, lists and an audit trail served by the API.
+Still UI-only mock data: workflows, integrations, and the desktop control
+panels (those need the worker and Tauri app).
 
 ## Quick start (local)
 
@@ -55,6 +57,16 @@ cd frontend && npm install && npm run dev # http://localhost:5173
 | GET | `/api/v1/tasks` | Bearer | List the signed-in user's tasks, newest first |
 | POST | `/api/v1/tasks` | Bearer | Queue a task (quick task input) |
 | GET | `/api/v1/tasks/{id}` | Bearer | One task; 404 if it belongs to someone else |
+| GET | `/api/v1/marketplace` | Bearer | Agent templates with this account's install state |
+| POST | `/api/v1/marketplace/{slug}/install` | Bearer | Clone a template into My Agents (once per user) |
+| GET | `/api/v1/activity` | Bearer | Append-only audit trail, newest first (read-only) |
+| GET | `/api/v1/memory` | Bearer | Memory notes across agents |
+| POST | `/api/v1/memory` | Bearer | Store a memory note |
+| DELETE | `/api/v1/memory/{id}` | Bearer | Forget one memory |
+| GET | `/api/v1/documents` | Bearer | Document list with sizes (no bodies) |
+| POST | `/api/v1/documents` | Bearer | Record a file an agent produced |
+| GET | `/api/v1/documents/{id}` | Bearer | One document including its content |
+| DELETE | `/api/v1/documents/{id}` | Bearer | Delete a document |
 
 Security rules implemented so far: Argon2 password hashing, short-lived access
 tokens, refresh-token rotation with only the SHA-256 hash stored, login rate

@@ -2,6 +2,7 @@
 //! orchestration. Phase 1-2 of the project plan ships auth and the
 //! database-backed status route; later phases nest more routers here.
 
+pub mod activity;
 pub mod auth;
 pub mod config;
 pub mod error;

@@ -181,6 +181,7 @@ pub async fn create(
     tx.commit().await?;
 
     tracing::info!(agent_id = %row.id, user_id = %claims.sub, "agent created");
+    crate::activity::record(&state.db, claims.sub, "Agent created", &name, "recorded").await;
     let id = row.id;
     let tools: Vec<(Uuid, String)> = payload.tools.into_iter().map(|t| (id, t)).collect();
     let out = to_out(row, &tools);
@@ -215,6 +216,7 @@ pub async fn update(
     Json(payload): Json<AgentPayload>,
 ) -> ApiResult<Json<AgentOut>> {
     payload.validate()?;
+    let name = payload.name.trim().to_string();
 
     let mut tx = state.db.begin().await?;
     let row = sqlx::query_as::<_, AgentRow>(
@@ -225,7 +227,7 @@ pub async fn update(
     )
     .bind(id)
     .bind(claims.sub)
-    .bind(payload.name.trim())
+    .bind(&name)
     .bind(payload.role.trim())
     .bind(payload.instructions.trim())
     .bind(&payload.provider)
@@ -251,6 +253,8 @@ pub async fn update(
     }
     tx.commit().await?;
 
+    crate::activity::record(&state.db, claims.sub, "Agent updated", &name, "recorded").await;
+
     let tools = tools_for(&state, &[row.id]).await?;
     Ok(Json(to_out(row, &tools)))
 }
@@ -261,6 +265,18 @@ pub async fn destroy(
     AuthUser(claims): AuthUser,
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
+    // Read the name first so the audit row can name what disappeared.
+    let name: Option<String> =
+        sqlx::query_scalar("SELECT name FROM agents WHERE id = $1 AND user_id = $2")
+            .bind(id)
+            .bind(claims.sub)
+            .fetch_optional(&state.db)
+            .await?;
+
+    let Some(name) = name else {
+        return Err(ApiError::NotFound("agent not found".into()));
+    };
+
     let affected = sqlx::query("DELETE FROM agents WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(claims.sub)
@@ -271,6 +287,8 @@ pub async fn destroy(
     if affected == 0 {
         return Err(ApiError::NotFound("agent not found".into()));
     }
+
+    crate::activity::record(&state.db, claims.sub, "Agent deleted", &name, "denied").await;
     tracing::info!(agent_id = %id, "agent deleted");
     Ok(StatusCode::NO_CONTENT)
 }

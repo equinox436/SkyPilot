@@ -570,6 +570,306 @@ async fn tasks_and_summary_are_owner_scoped() {
     assert_eq!(status, StatusCode::NOT_FOUND, "no cross-user task reads");
 }
 
+// ------------------------------------------------------------ marketplace ----
+
+#[tokio::test]
+async fn marketplace_lists_templates_and_installs_clones_one() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "mkt").await;
+
+    let (status, items) = authed(&app, &token, "GET", "/api/v1/marketplace", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let arr = items.as_array().unwrap();
+    assert!(arr.len() >= 6, "seeded templates are present: {items}");
+    assert!(arr.iter().all(|i| i["installed"] == false));
+    let slug = arr[0]["slug"].as_str().unwrap().to_string();
+
+    // Installing clones the template into My Agents.
+    let (status, agent) = authed(
+        &app,
+        &token,
+        "POST",
+        &format!("/api/v1/marketplace/{slug}/install"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{agent}");
+    assert!(!agent["id"].as_str().unwrap().is_empty());
+    assert!(!agent["tools"].as_array().unwrap().is_empty());
+
+    // Second install of the same template is rejected.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        &format!("/api/v1/marketplace/{slug}/install"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "one install per user");
+
+    // The state is visible: installed flag flips and the agent shows up.
+    let (_, items) = authed(&app, &token, "GET", "/api/v1/marketplace", None).await;
+    let mine = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["slug"] == slug)
+        .unwrap();
+    assert_eq!(mine["installed"], true);
+
+    let (_, agents) = authed(&app, &token, "GET", "/api/v1/agents", None).await;
+    assert_eq!(agents.as_array().unwrap().len(), 1);
+
+    // Another user has their own (empty) install state.
+    let (_, other) = signed_in(&app, "mkt-other").await;
+    let (_, items) = authed(&app, &other, "GET", "/api/v1/marketplace", None).await;
+    assert!(items
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["installed"] == false));
+    let (_, agents) = authed(&app, &other, "GET", "/api/v1/agents", None).await;
+    assert_eq!(agents.as_array().unwrap().len(), 0);
+
+    // Unknown template is a 404.
+    let (status, _) = authed(
+        &app,
+        &other,
+        "POST",
+        "/api/v1/marketplace/no-such-template/install",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+// ----------------------------------------------------------------- memory ----
+
+#[tokio::test]
+async fn memory_is_created_listed_and_forgotten_per_user() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "memory").await;
+
+    let (_, agent) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/agents",
+        Some(json!({ "name": "Research Agent", "role": "Research" })),
+    )
+    .await;
+    let agent_id = agent["id"].as_str().unwrap();
+
+    let (status, created) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/memory",
+        Some(json!({ "content": "Prefers primary sources.", "agent_id": agent_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["agent"], "Research Agent");
+    let id = created["id"].as_str().unwrap().to_string();
+
+    // Blank and oversized content are rejected.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/memory",
+        Some(json!({ "content": "   " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (_, list) = authed(&app, &token, "GET", "/api/v1/memory", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+
+    // A second user sees nothing and cannot delete this entry.
+    let (_, other) = signed_in(&app, "memory-other").await;
+    let (_, list) = authed(&app, &other, "GET", "/api/v1/memory", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 0);
+    let (status, _) = authed(
+        &app,
+        &other,
+        "DELETE",
+        &format!("/api/v1/memory/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = authed(
+        &app,
+        &token,
+        "DELETE",
+        &format!("/api/v1/memory/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, list) = authed(&app, &token, "GET", "/api/v1/memory", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 0);
+}
+
+// -------------------------------------------------------------- documents ----
+
+#[tokio::test]
+async fn documents_are_owned_readable_and_deletable() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "docs").await;
+
+    let (status, doc) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/documents",
+        Some(
+            json!({ "title": "rust-frameworks-report.md", "kind": "Markdown",
+                     "content": "# Findings\n\nFive frameworks compared." }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{doc}");
+    let id = doc["id"].as_str().unwrap().to_string();
+    assert!(
+        doc["bytes"].as_i64().unwrap() > 0,
+        "size is computed from the content"
+    );
+    assert_eq!(doc["content"], "# Findings\n\nFive frameworks compared.");
+
+    // Unknown kinds and blank titles are rejected.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/documents",
+        Some(json!({ "title": "x.exe", "kind": "EXE" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (_, list) = authed(&app, &token, "GET", "/api/v1/documents", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    // The list view never ships the body.
+    assert!(list[0]["content"].is_null());
+
+    let (status, full) = authed(
+        &app,
+        &token,
+        "GET",
+        &format!("/api/v1/documents/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(full["content"]
+        .as_str()
+        .unwrap()
+        .contains("Five frameworks"));
+
+    // Another user cannot read or delete it.
+    let (_, other) = signed_in(&app, "docs-other").await;
+    let (status, _) = authed(
+        &app,
+        &other,
+        "GET",
+        &format!("/api/v1/documents/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = authed(
+        &app,
+        &other,
+        "DELETE",
+        &format!("/api/v1/documents/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = authed(
+        &app,
+        &token,
+        "DELETE",
+        &format!("/api/v1/documents/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, list) = authed(&app, &token, "GET", "/api/v1/documents", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 0);
+}
+
+// --------------------------------------------------------------- activity ----
+
+#[tokio::test]
+async fn activity_records_actions_and_stays_private() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "audit").await;
+
+    // Creating an agent must show up in the audit trail.
+    let (_, agent) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/agents",
+        Some(json!({ "name": "Audited Agent", "role": "Research" })),
+    )
+    .await;
+    let agent_id = agent["id"].as_str().unwrap();
+
+    let (status, rows) = authed(&app, &token, "GET", "/api/v1/activity", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let arr = rows.as_array().unwrap();
+    let actions: Vec<&str> = arr.iter().map(|r| r["action"].as_str().unwrap()).collect();
+    assert!(actions.contains(&"Account created"), "{actions:?}");
+    assert!(actions.contains(&"Agent created"), "{actions:?}");
+
+    // The limit parameter is honoured and capped.
+    let (status, rows) = authed(&app, &token, "GET", "/api/v1/activity?limit=1", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+
+    // Audit rows are per user.
+    let (_, other) = signed_in(&app, "audit-other").await;
+    let (_, rows) = authed(&app, &other, "GET", "/api/v1/activity", None).await;
+    let arr = rows.as_array().unwrap();
+    assert!(arr.iter().all(|r| r["action"] == "Account created"));
+
+    // There is no write endpoint: the trail cannot be edited from the client.
+    let (status, _) = authed(
+        &app,
+        &other,
+        "POST",
+        "/api/v1/activity",
+        Some(json!({ "action": "Forged entry" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+
+    // Deleting the agent records it too.
+    authed(
+        &app,
+        &token,
+        "DELETE",
+        &format!("/api/v1/agents/{agent_id}"),
+        None,
+    )
+    .await;
+    let (_, rows) = authed(&app, &token, "GET", "/api/v1/activity", None).await;
+    let actions: Vec<&str> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["action"].as_str().unwrap())
+        .collect();
+    assert!(actions.contains(&"Agent deleted"), "{actions:?}");
+}
+
 // -------------------------------------------------------------- unknown -----
 
 #[tokio::test]

@@ -1,7 +1,26 @@
+import { useEffect, useState } from 'react'
 import { PageHeader, Card, Badge } from '../components/ui.jsx'
-import { auditLog } from '../data/mock.js'
+import { fetchActivity, formatWhen } from '../api/data.js'
+
+const resultLabel = {
+  approved: 'Approved',
+  denied: 'Denied',
+  recorded: 'Recorded',
+}
 
 export default function ActivityHistory() {
+  const [rows, setRows] = useState(null) // null = loading
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    fetchActivity()
+      .then(setRows)
+      .catch((err) => {
+        setError(err.message)
+        setRows([])
+      })
+  }, [])
+
   return (
     <div className="px-8 py-7">
       <PageHeader
@@ -11,47 +30,59 @@ export default function ActivityHistory() {
       />
 
       <Card className="px-5 py-4">
-        <table className="w-full text-left">
-          <thead>
-            <tr className="border-b border-slate-100 text-[12.5px] uppercase tracking-wide text-slate-400">
-              <th className="pb-3 font-medium">Action</th>
-              <th className="pb-3 font-medium">Target</th>
-              <th className="pb-3 font-medium">Approved by</th>
-              <th className="pb-3 font-medium">When</th>
-              <th className="pb-3 font-medium">Result</th>
-            </tr>
-          </thead>
-          <tbody>
-            {auditLog.map((row) => (
-              <tr
-                key={row.id}
-                className="border-b border-slate-50 last:border-0 hover:bg-slate-50/70"
-              >
-                <td className="py-3.5 pr-4 text-[14.5px] font-medium text-slate-800">
-                  {row.action}
-                </td>
-                <td className="py-3.5 pr-4 text-[14px] text-slate-600">
-                  {row.target}
-                </td>
-                <td className="py-3.5 pr-4 text-[14px] text-slate-600">
-                  {row.by}
-                </td>
-                <td className="py-3.5 pr-4 text-[14px] text-slate-500">
-                  {row.time}
-                </td>
-                <td className="py-3.5">
-                  <Badge tone={row.tone}>
-                    {row.tone === 'approved'
-                      ? 'Approved'
-                      : row.tone === 'denied'
-                        ? 'Denied'
-                        : 'Recorded'}
-                  </Badge>
-                </td>
+        {error ? (
+          <p className="py-8 text-center text-[14px] text-danger">{error}</p>
+        ) : (
+          <table className="w-full text-left">
+            <thead>
+              <tr className="border-b border-slate-100 text-[12.5px] uppercase tracking-wide text-slate-400">
+                <th className="pb-3 font-medium">Action</th>
+                <th className="pb-3 font-medium">Target</th>
+                <th className="pb-3 font-medium">Approved by</th>
+                <th className="pb-3 font-medium">When</th>
+                <th className="pb-3 font-medium">Result</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {(rows ?? []).map((row) => (
+                <tr
+                  key={row.id}
+                  className="border-b border-slate-50 last:border-0 hover:bg-slate-50/70"
+                >
+                  <td className="py-3.5 pr-4 text-[14.5px] font-medium text-slate-800">
+                    {row.action}
+                  </td>
+                  <td className="max-w-[280px] truncate py-3.5 pr-4 text-[14px] text-slate-600">
+                    {row.target || '—'}
+                  </td>
+                  <td className="py-3.5 pr-4 text-[14px] text-slate-600">
+                    {row.actor}
+                  </td>
+                  <td className="py-3.5 pr-4 text-[14px] text-slate-500">
+                    {formatWhen(row.created_at)}
+                  </td>
+                  <td className="py-3.5">
+                    <Badge tone={row.result === 'recorded' ? 'neutral' : row.result}>
+                      {resultLabel[row.result] ?? row.result}
+                    </Badge>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+
+        {rows && rows.length === 0 && !error ? (
+          <p className="py-10 text-center text-[14px] text-slate-500">
+            Nothing recorded yet. Actions appear here as soon as you create an
+            agent or queue a task.
+          </p>
+        ) : null}
+        {rows === null && !error ? (
+          <p className="py-10 text-center text-[14px] text-slate-500">
+            Loading activity…
+          </p>
+        ) : null}
       </Card>
 
       <p className="mt-4 text-[13.5px] text-slate-500">

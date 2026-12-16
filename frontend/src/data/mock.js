@@ -52,39 +52,6 @@ export const timeline = [
   },
 ]
 
-export const recentActivity = [
-  {
-    id: 1,
-    text: 'Browser Agent opened 5 repository pages',
-    time: '2 minutes ago',
-    tone: 'running',
-  },
-  {
-    id: 2,
-    text: 'Approval needed: save report to Documents',
-    time: '6 minutes ago',
-    tone: 'warning',
-  },
-  {
-    id: 3,
-    text: 'Data Analyst Agent finished the comparison table',
-    time: '18 minutes ago',
-    tone: 'completed',
-  },
-  {
-    id: 4,
-    text: 'Price comparison scrape failed at step 4',
-    time: '1 hour ago',
-    tone: 'failed',
-  },
-  {
-    id: 5,
-    text: 'Email Agent drafted 3 replies',
-    time: '2 hours ago',
-    tone: 'completed',
-  },
-]
-
 export const taskSteps = [
   {
     n: 1,
@@ -282,27 +249,11 @@ export const taskList = [
   },
 ]
 
-export const documents = [
-  { name: 'rust-frameworks-report.md', type: 'Markdown', size: '24 KB', date: 'Today, 14:31', task: 'Research the latest Rust frameworks' },
-  { name: 'competitor-pricing.csv', type: 'CSV', size: '8 KB', date: 'Yesterday, 15:19', task: 'Competitor pricing report' },
-  { name: 'weekly-inbox-summary.md', type: 'Markdown', size: '6 KB', date: 'Today, 09:52', task: 'Weekly inbox summary' },
-  { name: 'sales-analysis.pdf', type: 'PDF', size: '112 KB', date: 'Yesterday, 16:44', task: 'Sales dataset analysis' },
-  { name: 'release-notes-v0.3.md', type: 'Markdown', size: '4 KB', date: 'Yesterday, 10:26', task: 'Release notes draft' },
-]
-
 export const workflows = [
   { id: 1, name: 'Weekly competitive scan', steps: 6, agent: 'Research Agent', lastRun: '3 days ago', schedule: 'Every Monday, 08:00' },
   { id: 2, name: 'Inbox triage and summary', steps: 5, agent: 'Email Agent', lastRun: 'Yesterday, 09:45', schedule: 'Weekdays, 09:30' },
   { id: 3, name: 'Price drop monitor', steps: 9, agent: 'Browser Agent', lastRun: 'Today, 11:42', schedule: 'Every 6 hours' },
   { id: 4, name: 'Release notes from commits', steps: 4, agent: 'Document Agent', lastRun: 'Yesterday, 10:11', schedule: 'Manual only' },
-]
-
-export const memoryEntries = [
-  { id: 1, agent: 'Research Agent', content: 'Prefers primary sources with version numbers and licenses noted explicitly.', date: 'Today, 14:22' },
-  { id: 2, agent: 'Data Analyst Agent', content: 'Comparison tables should always include a "last verified" column.', date: 'Today, 13:58' },
-  { id: 3, agent: 'Document Agent', content: 'House style: H2 headings, short paragraphs, no bullet lists longer than six items.', date: 'Yesterday, 16:50' },
-  { id: 4, agent: 'Browser Agent', content: 'example.com search results are ordered by relevance; take the top five only.', date: 'Yesterday, 11:14' },
-  { id: 5, agent: 'Project Manager Agent', content: 'Always route report writing through the Document Agent before saving.', date: 'Mon, 09:02' },
 ]
 
 export const integrations = [
@@ -312,15 +263,6 @@ export const integrations = [
   { id: 'slack', name: 'Slack', desc: 'Post task results to a channel.', connected: false, account: null },
   { id: 'notion', name: 'Notion', desc: 'Write reports into a database.', connected: false, account: null },
   { id: 'calendar', name: 'Calendar', desc: 'Read events and prepare agendas.', connected: false, account: null },
-]
-
-export const auditLog = [
-  { id: 1, action: 'Approved form submission', target: 'example.com "Download the guide"', by: 'You', time: 'Today, 14:23', tone: 'approved' },
-  { id: 2, action: 'Denied file deletion', target: 'Documents/old-draft.md', by: 'You', time: 'Today, 12:10', tone: 'denied' },
-  { id: 3, action: 'Approved file write', target: 'Documents/rust-frameworks-report.md', by: 'You', time: 'Today, 11:55', tone: 'approved' },
-  { id: 4, action: 'Agent created', target: 'Data Analyst Agent', by: 'You', time: 'Yesterday, 16:02', tone: 'neutral' },
-  { id: 5, action: 'Denied payment action', target: 'checkout.example.com', by: 'You', time: 'Yesterday, 09:31', tone: 'denied' },
-  { id: 6, action: 'Integration connected', target: 'GitHub (sid-dev)', by: 'You', time: 'Mon, 10:12', tone: 'neutral' },
 ]
 
 export const desktopFolders = [
@@ -334,15 +276,6 @@ export const desktopActions = [
   { id: 2, text: 'Read 12 files from Desktop\\Reports', time: 'Today, 12:02', status: 'approved' },
   { id: 3, text: 'Delete old-draft.md', time: 'Today, 12:10', status: 'denied' },
   { id: 4, text: 'Opened Notepad with release-notes-v0.3.md', time: 'Yesterday, 10:28', status: 'approved' },
-]
-
-export const marketplace = [
-  { id: 1, name: 'Research Assistant', role: 'Research', desc: 'Finds primary sources, extracts facts with links and hands a summary to the analyst.', uses: '1.2k installs', tools: ['Web browsing', 'Document writer'] },
-  { id: 2, name: 'Inbox Triage', role: 'Document', desc: 'Reads new mail, drafts replies and flags anything that needs your approval.', uses: '860 installs', tools: ['Email drafts'] },
-  { id: 3, name: 'Price Monitor', role: 'Browser', desc: 'Checks product pages on a schedule and alerts you when a price drops.', uses: '740 installs', tools: ['Web browsing'] },
-  { id: 4, name: 'Report Writer', role: 'Document', desc: 'Turns raw notes into a structured report and saves it where you choose.', uses: '690 installs', tools: ['Document writer', 'File access'] },
-  { id: 5, name: 'Code Reviewer', role: 'Analysis', desc: 'Reads a diff, lists risks and suggests changes. Never pushes on its own.', uses: '510 installs', tools: ['Web browsing'] },
-  { id: 6, name: 'Meeting Prep', role: 'Manager', desc: 'Collects agenda items from your documents and drafts a one-page brief.', uses: '380 installs', tools: ['Document writer'] },
 ]
 
 export const searchResults = [

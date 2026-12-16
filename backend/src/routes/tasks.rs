@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
+use crate::activity;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -115,6 +116,10 @@ pub async fn create(
             .bind(claims.sub)
             .fetch_one(&state.db)
             .await?;
+
+    // Keep the audit row short even when the prompt is long.
+    let target: String = prompt.chars().take(96).collect();
+    activity::record(&state.db, claims.sub, "Task queued", &target, "recorded").await;
 
     tracing::info!(task_id = %row.id, user_id = %claims.sub, "task created");
     Ok((StatusCode::CREATED, Json(to_out(row))))

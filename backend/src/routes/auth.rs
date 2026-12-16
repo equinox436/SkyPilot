@@ -121,6 +121,14 @@ pub async fn register(
     .await?;
 
     tracing::info!(user_id = %user.id, "user registered");
+    crate::activity::record(
+        &state.db,
+        user.id,
+        "Account created",
+        &user.email,
+        "recorded",
+    )
+    .await;
     let tokens = issue_pair(&state, user.id, &user.email).await?;
     Ok((StatusCode::CREATED, Json(tokens)))
 }

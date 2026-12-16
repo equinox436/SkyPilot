@@ -22,6 +22,59 @@ export const fetchTask = (id) => api(`/api/v1/tasks/${id}`)
 export const createTask = (prompt, agentId) =>
   apiPost('/api/v1/tasks', { prompt, agent_id: agentId ?? null })
 
+/** Marketplace templates (global) with this user's install state. */
+export const fetchMarketplace = () => api('/api/v1/marketplace')
+
+export const installTemplate = (slug) =>
+  apiPost(`/api/v1/marketplace/${slug}/install`, {})
+
+/** Append-only audit trail. Read-only from the client, by design. */
+export const fetchActivity = () => api('/api/v1/activity')
+
+/** Long-term memory notes. */
+export const fetchMemory = () => api('/api/v1/memory')
+
+export const createMemory = (content, agentId) =>
+  apiPost('/api/v1/memory', { content, agent_id: agentId ?? null })
+
+export const deleteMemory = (id) => api(`/api/v1/memory/${id}`, { method: 'DELETE' })
+
+/** Documents agents produced. */
+export const fetchDocuments = () => api('/api/v1/documents')
+
+export const fetchDocument = (id) => api(`/api/v1/documents/${id}`)
+
+export const createDocument = (doc) => apiPost('/api/v1/documents', doc)
+
+export const deleteDocument = (id) =>
+  api(`/api/v1/documents/${id}`, { method: 'DELETE' })
+
+/** "24 KB" style labels for the documents table. */
+export function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+/** "Today, 14:31" / "Yesterday, 15:19" / "Mon, 09:02" style timestamps. */
+export function formatWhen(iso) {
+  const d = new Date(iso)
+  const time = d.toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+  const today = new Date()
+  const sameDay = (a, b) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  if (sameDay(d, today)) return `Today, ${time}`
+  const yesterday = new Date(today)
+  yesterday.setDate(today.getDate() - 1)
+  if (sameDay(d, yesterday)) return `Yesterday, ${time}`
+  return `${d.toLocaleDateString(undefined, { weekday: 'short' })}, ${time}`
+}
+
 /** Tool ids used by the API; labels are what the UI shows. */
 export const TOOL_IDS = {
   'Web browsing': 'web_browsing',

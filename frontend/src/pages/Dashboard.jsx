@@ -3,8 +3,14 @@ import { useNavigate } from 'react-router-dom'
 import { UserRound, Plus } from 'lucide-react'
 import { Card, PageHeader, Avatar } from '../components/ui.jsx'
 import { api } from '../api/client.js'
-import { createTask, fetchAgents, fetchSummary } from '../api/data.js'
-import { timeline, recentActivity } from '../data/mock.js'
+import {
+  createTask,
+  fetchActivity,
+  fetchAgents,
+  fetchSummary,
+  formatWhen,
+} from '../api/data.js'
+import { timeline } from '../data/mock.js'
 
 const TRACK_MIN = 480 // 9 AM -> 5 PM
 
@@ -43,9 +49,7 @@ export default function Dashboard() {
   // Live numbers from the Rust backend (agents + tasks tables).
   const [summary, setSummary] = useState(null)
   const [agents, setAgents] = useState([])
-
-  // Simulated feed until the WebSocket channel lands in Phase 6.
-  const [activity, setActivity] = useState(recentActivity)
+  const [activity, setActivity] = useState(null)
 
   async function loadSummary() {
     try {
@@ -55,34 +59,36 @@ export default function Dashboard() {
     }
   }
 
+  async function loadActivity() {
+    try {
+      const rows = await fetchActivity()
+      setActivity(
+        rows.slice(0, 5).map((r) => ({
+          id: r.id,
+          text: r.target ? `${r.action}: ${r.target}` : r.action,
+          time: formatWhen(r.created_at),
+          tone:
+            r.result === 'approved'
+              ? 'completed'
+              : r.result === 'denied'
+                ? 'failed'
+                : 'running',
+        })),
+      )
+    } catch {
+      setActivity([])
+    }
+  }
+
   useEffect(() => {
     loadSummary()
+    loadActivity()
     fetchAgents()
       .then((list) => {
         setAgents(list)
         setAgentId((current) => current || list[0]?.id || '')
       })
       .catch(() => setAgents([]))
-  }, [])
-
-  // Activity feed tick.
-  useEffect(() => {
-    let nextId = 100
-    const id = setInterval(() => {
-      nextId += 1
-      setActivity((list) =>
-        [
-          {
-            id: nextId,
-            text: 'Browser Agent opened another repository page',
-            time: 'just now',
-            tone: 'running',
-          },
-          ...list,
-        ].slice(0, 5),
-      )
-    }, 8000)
-    return () => clearInterval(id)
   }, [])
 
   async function runTask(e) {
@@ -97,6 +103,7 @@ export default function Dashboard() {
       setPrompt('')
       setFlash('Task queued — open Tasks to watch the plan run.')
       await loadSummary()
+      loadActivity()
       setTimeout(() => setFlash(''), 4000)
     } catch (err) {
       setFormError(err.message)
@@ -264,7 +271,7 @@ export default function Dashboard() {
             Recent activity
           </h2>
           <ul className="space-y-4">
-            {activity.map((item) => (
+            {(activity ?? []).map((item) => (
               <li key={item.id} className="flex gap-3">
                 <span
                   className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
@@ -280,6 +287,15 @@ export default function Dashboard() {
               </li>
             ))}
           </ul>
+          {activity === null ? (
+            <p className="text-[13.5px] text-slate-500">Loading activity…</p>
+          ) : null}
+          {activity && activity.length === 0 ? (
+            <p className="text-[13.5px] text-slate-500">
+              Nothing recorded yet — create an agent or queue a task and it will
+              show up here.
+            </p>
+          ) : null}
         </Card>
       </div>
     </div>
