@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom'
+import { useAuth } from '../auth/AuthContext.jsx'
 import {
   LayoutDashboard,
   Users,
@@ -10,6 +11,7 @@ import {
   FileText,
   Settings,
   Send,
+  LogOut,
 } from 'lucide-react'
 
 const groups = [
@@ -61,6 +63,7 @@ function isActive(pathname, to) {
 
 export default function Sidebar() {
   const pathname = window.location.pathname
+  const { user, logout } = useAuth()
 
   return (
     <aside className="flex w-56 shrink-0 flex-col border-r border-slate-200 bg-white">
@@ -135,7 +138,25 @@ export default function Sidebar() {
         })}
       </nav>
 
-      <div className="p-3">
+      <div className="space-y-2.5 p-3">
+        {user ? (
+          <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 px-3 py-2.5">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-50 text-[12px] font-semibold uppercase text-brand-700">
+              {user.email[0]}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-[12.5px] text-slate-600">
+              {user.email}
+            </span>
+            <button
+              onClick={() => logout()}
+              title="Sign out"
+              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <LogOut size={15} />
+            </button>
+          </div>
+        ) : null}
+
         <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2.5 text-[12.5px] text-slate-600">
           <span className="h-2 w-2 rounded-full bg-success" />
           Browser worker online

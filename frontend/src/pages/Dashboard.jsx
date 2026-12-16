@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { UserRound, Plus } from 'lucide-react'
 import { Card, PageHeader, Avatar } from '../components/ui.jsx'
+import { api } from '../api/client.js'
 import { stats, timeline, recentActivity } from '../data/mock.js'
 
 const TRACK_MIN = 480 // 9 AM -> 5 PM
@@ -36,6 +37,18 @@ export default function Dashboard() {
   const [prompt, setPrompt] = useState('')
   const [agent, setAgent] = useState('Project Manager Agent')
   const [flash, setFlash] = useState('')
+  // Real dependency check: proves the Rust backend and PostgreSQL are up.
+  const [apiStatus, setApiStatus] = useState('checking')
+
+  useEffect(() => {
+    let alive = true
+    api('/api/v1/status', { auth: false })
+      .then(() => alive && setApiStatus('online'))
+      .catch(() => alive && setApiStatus('offline'))
+    return () => {
+      alive = false
+    }
+  }, [])
 
   // Simulated live counters until the WebSocket channel lands in Phase 3.
   const [running, setRunning] = useState(stats.runningTasks)
@@ -81,6 +94,31 @@ export default function Dashboard() {
         subtitle="Everything your agents are doing, in one place."
         actions={
           <>
+            <span
+              className={`flex items-center gap-2 rounded-full border px-3 py-2 text-[13px] font-medium ${
+                apiStatus === 'online'
+                  ? 'border-slate-200 bg-white text-slate-600'
+                  : apiStatus === 'offline'
+                    ? 'border-red-200 bg-red-50 text-danger'
+                    : 'border-slate-200 bg-white text-slate-500'
+              }`}
+              title="Rust backend status"
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  apiStatus === 'online'
+                    ? 'bg-success'
+                    : apiStatus === 'offline'
+                      ? 'bg-danger'
+                      : 'bg-slate-400'
+                }`}
+              />
+              {apiStatus === 'online'
+                ? 'Backend connected'
+                : apiStatus === 'offline'
+                  ? 'Backend offline'
+                  : 'Checking backend…'}
+            </span>
             <button
               onClick={() => navigate('/agents/new')}
               className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-[14px] font-medium text-slate-700 shadow-sm hover:bg-slate-50"

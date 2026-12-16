@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { AuthProvider, useAuth } from './auth/AuthContext.jsx'
 import Sidebar from './components/Sidebar.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import Agents from './pages/Agents.jsx'
@@ -14,11 +15,31 @@ import Memory from './pages/Memory.jsx'
 import Integrations from './pages/Integrations.jsx'
 import Documents from './pages/Documents.jsx'
 import Settings from './pages/Settings.jsx'
+import Login from './pages/Login.jsx'
+import Register from './pages/Register.jsx'
 import Placeholder from './pages/Placeholder.jsx'
 
-export default function App() {
-  const location = useLocation()
+function Loading() {
+  return (
+    <div className="flex h-full items-center justify-center bg-slate-50">
+      <span className="h-7 w-7 animate-spin rounded-full border-2 border-brand-500 border-t-transparent" />
+    </div>
+  )
+}
 
+/** Gate: unauthenticated visitors are sent to /login. */
+function Protected({ children }) {
+  const { status } = useAuth()
+  const location = useLocation()
+  if (status === 'loading') return <Loading />
+  if (status === 'anonymous') {
+    return <Navigate to="/login" replace state={{ from: location }} />
+  }
+  return children
+}
+
+function Shell() {
+  const location = useLocation()
   return (
     <div className="flex h-full">
       <Sidebar key={location.pathname} />
@@ -48,5 +69,24 @@ export default function App() {
         </Routes>
       </main>
     </div>
+  )
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route path="/register" element={<Register />} />
+        <Route
+          path="/*"
+          element={
+            <Protected>
+              <Shell />
+            </Protected>
+          }
+        />
+      </Routes>
+    </AuthProvider>
   )
 }

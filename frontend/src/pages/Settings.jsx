@@ -1,11 +1,15 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Lock } from 'lucide-react'
 import { PageHeader, Card } from '../components/ui.jsx'
+import { useAuth } from '../auth/AuthContext.jsx'
 
 const inputClass =
   'w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-[14.5px] text-slate-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100'
 
 export default function Settings() {
+  const { user, logout } = useAuth()
+  const navigate = useNavigate()
   const [provider, setProvider] = useState('Gemini API')
   const [stepLimit, setStepLimit] = useState(20)
   const [tokenBudget, setTokenBudget] = useState(40000)
@@ -153,7 +157,7 @@ export default function Settings() {
           <dl className="space-y-3.5 text-[14px]">
             <div className="flex justify-between gap-4">
               <dt className="text-slate-500">Email</dt>
-              <dd className="text-slate-800">sid@example.com</dd>
+              <dd className="text-slate-800">{user?.email ?? '—'}</dd>
             </div>
             <div className="flex justify-between gap-4">
               <dt className="text-slate-500">Plan</dt>
@@ -161,10 +165,18 @@ export default function Settings() {
             </div>
             <div className="flex justify-between gap-4">
               <dt className="text-slate-500">Session</dt>
-              <dd className="text-slate-800">Refreshes in 12 days</dd>
+              <dd className="text-right text-slate-800">
+                Access 15 min · refresh 7 days
+              </dd>
             </div>
           </dl>
-          <button className="mt-5 w-full rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-[14px] font-medium text-slate-700 hover:bg-slate-50">
+          <button
+            onClick={async () => {
+              await logout()
+              navigate('/login', { replace: true })
+            }}
+            className="mt-5 w-full rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-[14px] font-medium text-slate-700 hover:bg-slate-50"
+          >
             Sign out
           </button>
 
