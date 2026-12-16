@@ -1,51 +1,60 @@
 # SkyPilot
 
-Dashboard UI for SkyPilot — an autonomous AI agent and computer automation
-platform. This repository currently contains the frontend described in
-Phases 3 and 5 of the project plan: a React + Tailwind dashboard with mock
-data, ready to be wired to the Rust/Axum backend.
+SkyPilot is a platform where a user types a goal in plain language and a team
+of specialised AI agents plans it, browses the web, analyses the findings and
+produces a finished document — all visible step by step on one dashboard.
 
-## Screens built
+This repository is being built against the project plan: MVP at the end of
+week 14, Release 1.0 at the end of week 20.
 
-| Screen | Route | Plan reference |
-| --- | --- | --- |
-| Dashboard | `/dashboard` | Feature 2 — Modern AI dashboard |
-| My Agents | `/agents` | Feature 3 — Create and configure agents |
-| Create Agent | `/agents/new` | Feature 3 — Create and configure agents |
-| Agent Marketplace | `/agents/marketplace` | Later backlog — Agent Marketplace |
-| Tasks | `/tasks` | Feature 7 — Task history and monitoring |
-| Task detail | `/tasks/:taskId` | Feature 5/7 — AI plans, task monitoring |
-| Browser Control | `/computer/browser` | Feature 6 — Browser agent, approval gate |
-| Desktop Control | `/computer/desktop` | Release 1.0 — approved file operations |
-| Activity History | `/computer/activity` | Release 1.0 — audit log viewer |
-| Workflows | `/workflows` | Release 1.0 — saved, re-runnable workflows |
-| Memory | `/memory` | Release 1.0 — agent memory |
-| Integrations | `/integrations` | Later backlog — connected services |
-| Documents | `/documents` | Feature 6 — generated documents |
-| Settings | `/settings` | Section 9/13 — limits, approvals, provider |
+## Repository layout
 
-## Run it
+```
+backend/      Rust + Axum API, PostgreSQL (SQLx), JWT auth        [Phase 1-2 done]
+frontend/     React + Vite + Tailwind dashboard, mock data       [Phase 3-5 screens]
+worker/       Node.js + Playwright browser agent                 [Phase 7, planned]
+desktop/      Tauri desktop app                                  [Phase 8, planned]
+```
+
+## Quick start (local)
+
+Prerequisites: Docker, Node 20+, Rust stable.
 
 ```bash
-npm install
-npm run dev      # http://localhost:5173
-npm run build    # production build
+# 1. Database + backend
+docker compose up -d postgres
+cp backend/.env.example backend/.env      # then set JWT_SECRET
+cd backend && cargo run                   # http://localhost:8080
+
+# 2. Frontend
+cd frontend && npm install && npm run dev # http://localhost:5173
 ```
 
-## Structure
+## API (Phase 1-2)
 
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| GET | `/health` | — | Liveness probe |
+| GET | `/api/v1/status` | — | Readiness: proves PostgreSQL is reachable |
+| POST | `/api/v1/auth/register` | — | Create an account, returns token pair |
+| POST | `/api/v1/auth/login` | — | Sign in (rate limited per email+client) |
+| POST | `/api/v1/auth/refresh` | — | Rotate the refresh token |
+| POST | `/api/v1/auth/logout` | — | Revoke the refresh token |
+| GET | `/api/v1/users/me` | Bearer | Current user; 401 without a valid access token |
+
+Security rules implemented so far: Argon2 password hashing, short-lived access
+tokens, refresh-token rotation with only the SHA-256 hash stored, login rate
+limiting, uniform "invalid email or password" errors (no account enumeration).
+
+## Tests
+
+```bash
+docker compose up -d postgres
+cd backend
+$env:DATABASE_URL="postgres://skypilot:skypilot@localhost:5432/skypilot"
+cargo test          # unit + integration tests
+cargo fmt --check
+cargo clippy -- -D warnings
 ```
-src/
-  components/   Sidebar, page header, card, avatar, spinner
-  pages/        One file per screen
-  data/mock.js  Seeded data — replaced by API calls in Phases 3-6
-  index.css     Tailwind theme tokens (brand, success, danger, warning)
-```
 
-## Notes
-
-- Data is mocked in `src/data/mock.js`; live counters, logs and progress
-  simulate the WebSocket updates planned for Phase 3.
-- Styling uses Tailwind CSS v4 with a custom `brand` palette.
-- Auth, real task execution and the Playwright worker arrive with the
-  backend phases of the plan.
+CI runs the same gates on every pull request (`.github/workflows/ci.yml`).

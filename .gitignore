@@ -1,5 +1,16 @@
-node_modules
-dist
+# Rust
+backend/target/
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# Secrets and local env
 .env
 .env.local
 *.log
+
+# Editors
+.vscode/
+.idea/
