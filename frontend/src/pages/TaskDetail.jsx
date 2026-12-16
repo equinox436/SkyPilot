@@ -3,8 +3,10 @@ import { useParams } from 'react-router-dom'
 import { Check, Pause, Square } from 'lucide-react'
 import { Card, PageHeader, Spinner } from '../components/ui.jsx'
 import { taskSteps, liveLog, taskList } from '../data/mock.js'
+import { fetchTask } from '../api/data.js'
 
 const statusLabel = {
+  queued: 'Queued',
   running: 'Running',
   waiting: 'Waiting for approval',
   completed: 'Completed',
@@ -66,9 +68,20 @@ function StepRow({ step }) {
 
 export default function TaskDetail() {
   const { taskId } = useParams()
-  const task = taskList.find((t) => t.id === taskId)
-  const title = task?.title ?? 'Research the latest Rust frameworks'
-  const status = task?.status ?? 'running'
+  // Demo ids come from mock data; anything else is a real task from the API.
+  const mockTask = taskList.find((t) => t.id === taskId)
+  const [realTask, setRealTask] = useState(null)
+
+  useEffect(() => {
+    if (mockTask) return
+    fetchTask(taskId)
+      .then(setRealTask)
+      .catch(() => setRealTask(undefined))
+  }, [taskId, mockTask])
+
+  const task = mockTask ?? realTask
+  const title = task?.title ?? task?.prompt ?? 'Research the latest Rust frameworks'
+  const status = task?.status ?? (realTask ? 'queued' : 'running')
   const [progress, setProgress] = useState(50)
   const [log, setLog] = useState(liveLog)
   const [elapsed, setElapsed] = useState(0)
@@ -96,12 +109,37 @@ export default function TaskDetail() {
 
   const runningStep = taskSteps.find((s) => s.status === 'running')
 
+  // Real task still loading, or it does not exist for this user.
+  if (!mockTask && realTask === null) {
+    return (
+      <div className="flex h-full items-center justify-center px-8 py-7">
+        <Spinner />
+      </div>
+    )
+  }
+  if (!mockTask && realTask === undefined) {
+    return (
+      <div className="px-8 py-7">
+        <Card className="px-6 py-10 text-center">
+          <p className="text-[15px] font-medium text-slate-800">Task not found</p>
+          <p className="mt-1.5 text-[14px] text-slate-500">
+            It may have been deleted, or it belongs to another account.
+          </p>
+        </Card>
+      </div>
+    )
+  }
+
   return (
     <div className="px-8 py-7">
       <PageHeader
         breadcrumb={['Tasks', title]}
         title={title}
-        subtitle="Compare the top five, prepare a report and save it to my computer."
+        subtitle={
+          mockTask
+            ? 'Compare the top five, prepare a report and save it to my computer.'
+            : (realTask?.prompt ?? '')
+        }
         actions={
           <>
             <span className="flex items-center gap-2 rounded-full bg-brand-50 px-3.5 py-2 text-[13.5px] font-medium text-brand-700">

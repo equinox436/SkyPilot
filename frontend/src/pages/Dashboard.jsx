@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { UserRound, Plus } from 'lucide-react'
 import { Card, PageHeader, Avatar } from '../components/ui.jsx'
 import { api } from '../api/client.js'
-import { stats, timeline, recentActivity } from '../data/mock.js'
+import { createTask, fetchAgents, fetchSummary } from '../api/data.js'
+import { timeline, recentActivity } from '../data/mock.js'
 
 const TRACK_MIN = 480 // 9 AM -> 5 PM
 
@@ -35,40 +36,45 @@ function StatCard({ label, value, valueClass, note }) {
 export default function Dashboard() {
   const navigate = useNavigate()
   const [prompt, setPrompt] = useState('')
-  const [agent, setAgent] = useState('Project Manager Agent')
+  const [agentId, setAgentId] = useState('')
   const [flash, setFlash] = useState('')
-  // Real dependency check: proves the Rust backend and PostgreSQL are up.
-  const [apiStatus, setApiStatus] = useState('checking')
+  const [formError, setFormError] = useState('')
 
-  useEffect(() => {
-    let alive = true
-    api('/api/v1/status', { auth: false })
-      .then(() => alive && setApiStatus('online'))
-      .catch(() => alive && setApiStatus('offline'))
-    return () => {
-      alive = false
-    }
-  }, [])
+  // Live numbers from the Rust backend (agents + tasks tables).
+  const [summary, setSummary] = useState(null)
+  const [agents, setAgents] = useState([])
 
-  // Simulated live counters until the WebSocket channel lands in Phase 3.
-  const [running, setRunning] = useState(stats.runningTasks)
+  // Simulated feed until the WebSocket channel lands in Phase 6.
   const [activity, setActivity] = useState(recentActivity)
 
+  async function loadSummary() {
+    try {
+      setSummary(await fetchSummary())
+    } catch {
+      setSummary({ unavailable: true })
+    }
+  }
+
+  useEffect(() => {
+    loadSummary()
+    fetchAgents()
+      .then((list) => {
+        setAgents(list)
+        setAgentId((current) => current || list[0]?.id || '')
+      })
+      .catch(() => setAgents([]))
+  }, [])
+
+  // Activity feed tick.
   useEffect(() => {
     let nextId = 100
-    let value = stats.runningTasks
     const id = setInterval(() => {
-      const next = value === 5 ? 3 : value + 1
-      value = next
-      setRunning(next)
+      nextId += 1
       setActivity((list) =>
         [
           {
-            id: (nextId += 1),
-            text:
-              next > stats.runningTasks
-                ? `Browser Agent opened page ${next + 2} of 5`
-                : 'Browser Agent finished a page pass',
+            id: nextId,
+            text: 'Browser Agent opened another repository page',
             time: 'just now',
             tone: 'running',
           },
@@ -79,13 +85,25 @@ export default function Dashboard() {
     return () => clearInterval(id)
   }, [])
 
-  function runTask(e) {
+  async function runTask(e) {
     e.preventDefault()
-    if (!prompt.trim()) return
-    setFlash('Task queued — the plan will appear before it runs.')
-    setTimeout(() => setFlash(''), 3500)
-    navigate('/tasks/rust-frameworks-report')
+    setFormError('')
+    if (!prompt.trim()) {
+      setFormError('Describe the task you want the agents to do.')
+      return
+    }
+    try {
+      await createTask(prompt, agentId || null)
+      setPrompt('')
+      setFlash('Task queued — open Tasks to watch the plan run.')
+      await loadSummary()
+      setTimeout(() => setFlash(''), 4000)
+    } catch (err) {
+      setFormError(err.message)
+    }
   }
+
+  const offline = summary?.unavailable
 
   return (
     <div className="px-8 py-7">
@@ -94,35 +112,11 @@ export default function Dashboard() {
         subtitle="Everything your agents are doing, in one place."
         actions={
           <>
-            <span
-              className={`flex items-center gap-2 rounded-full border px-3 py-2 text-[13px] font-medium ${
-                apiStatus === 'online'
-                  ? 'border-slate-200 bg-white text-slate-600'
-                  : apiStatus === 'offline'
-                    ? 'border-red-200 bg-red-50 text-danger'
-                    : 'border-slate-200 bg-white text-slate-500'
-              }`}
-              title="Rust backend status"
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  apiStatus === 'online'
-                    ? 'bg-success'
-                    : apiStatus === 'offline'
-                      ? 'bg-danger'
-                      : 'bg-slate-400'
-                }`}
-              />
-              {apiStatus === 'online'
-                ? 'Backend connected'
-                : apiStatus === 'offline'
-                  ? 'Backend offline'
-                  : 'Checking backend…'}
-            </span>
             <button
               onClick={() => navigate('/agents/new')}
-              className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-[14px] font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+              className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-[14px] font-medium text-slate-700 shadow-sm hover:bg-slate-50"
             >
+              <Plus size={15} />
               New agent
             </button>
             <Avatar letter={<UserRound size={16} />} className="h-9 w-9" />
@@ -146,15 +140,19 @@ export default function Dashboard() {
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <label className="text-[14px] text-slate-600">Assign to</label>
             <select
-              value={agent}
-              onChange={(e) => setAgent(e.target.value)}
+              value={agentId}
+              onChange={(e) => setAgentId(e.target.value)}
               className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-[14px] text-slate-800 focus:border-brand-500 focus:outline-none"
             >
-              <option>Project Manager Agent</option>
-              <option>Research Agent</option>
-              <option>Browser Agent</option>
-              <option>Data Analyst Agent</option>
-              <option>Document Agent</option>
+              {agents.length ? (
+                agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))
+              ) : (
+                <option value="">No agents yet — create one</option>
+              )}
             </select>
             <span className="text-[13px] text-slate-500">
               Payments, deletions and form submissions will ask for your approval.
@@ -166,35 +164,42 @@ export default function Dashboard() {
               Run task
             </button>
           </div>
+          {formError ? (
+            <p className="mt-3 text-[13px] font-medium text-danger">{formError}</p>
+          ) : null}
           {flash ? (
             <p className="mt-3 text-[13px] font-medium text-success">{flash}</p>
           ) : null}
         </form>
       </Card>
 
-      {/* Stats */}
+      {/* Stats - real counts from /api/v1/summary */}
       <div className="mb-5 grid grid-cols-4 gap-5">
         <StatCard
           label="Active agents"
-          value={stats.activeAgents}
+          value={offline ? '—' : summary?.active_agents ?? '…'}
           valueClass="text-slate-900"
-          note={`${stats.agentsWorking} working now`}
+          note={
+            offline
+              ? 'Backend offline'
+              : `${summary?.agents_working ?? 0} working now`
+          }
         />
         <StatCard
           label="Running tasks"
-          value={running}
+          value={offline ? '—' : summary?.running_tasks ?? '…'}
           valueClass="text-slate-900"
-          note={`${stats.waitingApproval} waiting for approval`}
+          note={`${summary?.waiting_approval ?? 0} waiting for approval`}
         />
         <StatCard
           label="Completed tasks"
-          value={stats.completedTasks}
+          value={offline ? '—' : summary?.completed_tasks ?? '…'}
           valueClass="text-success"
-          note="This month"
+          note="All time"
         />
         <StatCard
           label="Failed tasks"
-          value={stats.failedTasks}
+          value={offline ? '—' : summary?.failed_tasks ?? '…'}
           valueClass="text-danger"
           note="Review and retry"
         />

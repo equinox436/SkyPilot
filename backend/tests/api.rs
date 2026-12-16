@@ -310,6 +310,266 @@ async fn logout_revokes_the_refresh_token() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "logged out token is dead");
 }
 
+// ------------------------------------------------------------- resources ----
+
+async fn signed_in(app: &axum::Router, prefix: &str) -> (String, String) {
+    let email = unique_email(prefix);
+    let (_, body) = post_json(
+        app,
+        "/api/v1/auth/register",
+        json!({ "email": email, "password": "correct-horse-battery" }),
+    )
+    .await;
+    let token = body["access_token"].as_str().unwrap().to_string();
+    (email, token)
+}
+
+async fn authed(
+    app: &axum::Router,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json");
+    let req = match body {
+        Some(b) => builder.body(Body::from(b.to_string())).unwrap(),
+        None => builder.body(Body::empty()).unwrap(),
+    };
+    send(app, req).await
+}
+
+#[tokio::test]
+async fn agent_crud_roundtrip() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "agents").await;
+
+    let (status, created) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/agents",
+        Some(json!({
+            "name": "Research Agent",
+            "role": "Research",
+            "instructions": "Find primary sources.",
+            "provider": "Gemini API",
+            "step_limit": 20,
+            "tools": ["web_browsing", "document_writer"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["tools"], json!(["document_writer", "web_browsing"]));
+
+    let (status, list) = authed(&app, &token, "GET", "/api/v1/agents", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list.as_array().unwrap().len(), 1);
+
+    let (status, updated) = authed(
+        &app,
+        &token,
+        "PATCH",
+        &format!("/api/v1/agents/{id}"),
+        Some(json!({
+            "name": "Senior Research Agent",
+            "role": "Research",
+            "instructions": "Find primary sources with links.",
+            "step_limit": 30,
+            "tools": ["web_browsing"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["name"], "Senior Research Agent");
+    assert_eq!(updated["step_limit"], 30);
+    assert_eq!(updated["tools"], json!(["web_browsing"]));
+
+    let (status, _) = authed(
+        &app,
+        &token,
+        "DELETE",
+        &format!("/api/v1/agents/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, _) = authed(&app, &token, "GET", &format!("/api/v1/agents/{id}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "deleted agent is gone");
+}
+
+#[tokio::test]
+async fn agents_are_scoped_to_their_owner() {
+    let app = test_app().await;
+    let (_, owner) = signed_in(&app, "owner").await;
+    let (_, stranger) = signed_in(&app, "stranger").await;
+
+    let (status, created) = authed(
+        &app,
+        &owner,
+        "POST",
+        "/api/v1/agents",
+        Some(json!({ "name": "Private Agent", "role": "Research" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap();
+
+    // The other user cannot read, update or delete it.
+    let (status, _) = authed(
+        &app,
+        &stranger,
+        "GET",
+        &format!("/api/v1/agents/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no cross-user reads");
+
+    let (status, _) = authed(
+        &app,
+        &stranger,
+        "PATCH",
+        &format!("/api/v1/agents/{id}"),
+        Some(json!({ "name": "Hijacked", "role": "Research" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no cross-user writes");
+
+    let (status, _) = authed(
+        &app,
+        &stranger,
+        "DELETE",
+        &format!("/api/v1/agents/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no cross-user deletes");
+
+    // And it never appears in their list.
+    let (_, list) = authed(&app, &stranger, "GET", "/api/v1/agents", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn agent_validation_rejects_bad_input() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "validation").await;
+
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/agents",
+        Some(json!({ "name": "   ", "role": "Research" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "blank name rejected");
+
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/agents",
+        Some(json!({ "name": "Agent", "role": "Research", "tools": ["root_shell"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "unknown tool rejected");
+
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/agents",
+        Some(json!({ "name": "Agent", "role": "Research", "step_limit": 0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "zero step limit rejected");
+}
+
+#[tokio::test]
+async fn tasks_and_summary_are_owner_scoped() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "tasks").await;
+
+    let (_, agent) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/agents",
+        Some(json!({ "name": "Browser Agent", "role": "Browser" })),
+    )
+    .await;
+    let agent_id = agent["id"].as_str().unwrap();
+
+    let (status, task) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/tasks",
+        Some(json!({ "prompt": "Research the latest Rust frameworks", "agent_id": agent_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{task}");
+    assert_eq!(task["status"], "queued");
+    assert_eq!(task["agent"], "Browser Agent");
+    let task_id = task["id"].as_str().unwrap().to_string();
+
+    // Rejected inputs.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/tasks",
+        Some(json!({ "prompt": "   " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "empty prompt rejected");
+
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/tasks",
+        Some(json!({ "prompt": "x", "agent_id": Uuid::new_v4() })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "foreign agent rejected");
+
+    // Dashboard numbers come from these rows.
+    let (status, summary) = authed(&app, &token, "GET", "/api/v1/summary", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(summary["active_agents"], 1);
+    assert_eq!(summary["running_tasks"], 0);
+    assert_eq!(summary["completed_tasks"], 0);
+
+    let (_, list) = authed(&app, &token, "GET", "/api/v1/tasks", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+
+    // A second user sees none of it.
+    let (_, other) = signed_in(&app, "tasks-other").await;
+    let (_, other_list) = authed(&app, &other, "GET", "/api/v1/tasks", None).await;
+    assert_eq!(other_list.as_array().unwrap().len(), 0);
+    let (_, other_summary) = authed(&app, &other, "GET", "/api/v1/summary", None).await;
+    assert_eq!(other_summary["active_agents"], 0);
+
+    let (status, _) = authed(
+        &app,
+        &other,
+        "GET",
+        &format!("/api/v1/tasks/{task_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no cross-user task reads");
+}
+
 // -------------------------------------------------------------- unknown -----
 
 #[tokio::test]

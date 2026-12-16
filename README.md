@@ -10,11 +10,16 @@ week 14, Release 1.0 at the end of week 20.
 ## Repository layout
 
 ```
-backend/      Rust + Axum API, PostgreSQL (SQLx), JWT auth        [Phase 1-2 done]
-frontend/     React + Vite + Tailwind dashboard, mock data       [Phase 3-5 screens]
+backend/      Rust + Axum API, PostgreSQL (SQLx), JWT auth        [Phase 1-2, 5-6 done]
+frontend/     React + Vite + Tailwind dashboard, wired to API    [Phase 3-5 done]
 worker/       Node.js + Playwright browser agent                 [Phase 7, planned]
 desktop/      Tauri desktop app                                  [Phase 8, planned]
 ```
+
+What works end to end today: register / sign in / stay signed in (refresh
+rotation) / sign out, create-edit-delete agents, queue tasks from the dashboard,
+and see live counts and lists served by the API. Screens that still use mock data
+(marketplace, activity log, memory, documents, settings panels) are UI only.
 
 ## Quick start (local)
 
@@ -30,7 +35,7 @@ cd backend && cargo run                   # http://localhost:8080
 cd frontend && npm install && npm run dev # http://localhost:5173
 ```
 
-## API (Phase 1-2)
+## API
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
@@ -41,6 +46,15 @@ cd frontend && npm install && npm run dev # http://localhost:5173
 | POST | `/api/v1/auth/refresh` | — | Rotate the refresh token |
 | POST | `/api/v1/auth/logout` | — | Revoke the refresh token |
 | GET | `/api/v1/users/me` | Bearer | Current user; 401 without a valid access token |
+| GET | `/api/v1/summary` | Bearer | Dashboard counts (agents, running/waiting/completed/failed tasks) |
+| GET | `/api/v1/agents` | Bearer | List the signed-in user's agents |
+| POST | `/api/v1/agents` | Bearer | Create an agent with its tools (validated) |
+| GET | `/api/v1/agents/{id}` | Bearer | One agent; 404 if it belongs to someone else |
+| PATCH | `/api/v1/agents/{id}` | Bearer | Update an agent and replace its tool set |
+| DELETE | `/api/v1/agents/{id}` | Bearer | Delete an agent (and its tools) |
+| GET | `/api/v1/tasks` | Bearer | List the signed-in user's tasks, newest first |
+| POST | `/api/v1/tasks` | Bearer | Queue a task (quick task input) |
+| GET | `/api/v1/tasks/{id}` | Bearer | One task; 404 if it belongs to someone else |
 
 Security rules implemented so far: Argon2 password hashing, short-lived access
 tokens, refresh-token rotation with only the SHA-256 hash stored, login rate

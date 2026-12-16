@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Check } from 'lucide-react'
 import { Card, PageHeader } from '../components/ui.jsx'
+import { createAgent, updateAgent } from '../api/data.js'
 
 const roles = ['Research', 'Manager', 'Browser', 'Analysis', 'Document', 'Computer']
 const providers = ['Gemini API', 'OpenAI API', 'Ollama (local)']
@@ -9,24 +10,28 @@ const providers = ['Gemini API', 'OpenAI API', 'Ollama (local)']
 const tools = [
   {
     id: 'web',
+    apiId: 'web_browsing',
     label: 'Web browsing',
     desc: 'Visit pages and read content through the Browser Agent.',
     defaultOn: true,
   },
   {
     id: 'doc',
+    apiId: 'document_writer',
     label: 'Document writer',
     desc: 'Create reports and notes in the Documents area.',
     defaultOn: true,
   },
   {
     id: 'file',
+    apiId: 'file_access',
     label: 'File access',
     desc: 'Read and write inside folders you choose in the desktop app.',
     defaultOn: false,
   },
   {
     id: 'email',
+    apiId: 'email_drafts',
     label: 'Email drafts',
     desc: 'Prepare messages for you to review. Nothing is sent without approval.',
     defaultOn: false,
@@ -50,17 +55,32 @@ const inputClass =
 
 export default function CreateAgent() {
   const navigate = useNavigate()
-  const [name, setName] = useState('Research Agent')
-  const [role, setRole] = useState('Research')
+  const location = useLocation()
+  // Editing an existing agent passes it through navigation state.
+  const editing = location.state?.agent ?? null
+
+  const [name, setName] = useState(editing?.name ?? 'Research Agent')
+  const [role, setRole] = useState(editing?.role ?? 'Research')
   const [instructions, setInstructions] = useState(
-    'Research the topic using current, reliable sources. Collect key facts with links, and hand a structured summary to the Data Analyst Agent.',
+    editing?.instructions ??
+      'Research the topic using current, reliable sources. Collect key facts with links, and hand a structured summary to the Data Analyst Agent.',
   )
-  const [provider, setProvider] = useState('Gemini API')
-  const [maxSteps, setMaxSteps] = useState(20)
-  const [enabled, setEnabled] = useState(
-    Object.fromEntries(tools.map((t) => [t.id, t.defaultOn])),
-  )
+  const [provider, setProvider] = useState(editing?.provider ?? 'Gemini API')
+  const [maxSteps, setMaxSteps] = useState(editing?.step_limit ?? 20)
+  const [enabled, setEnabled] = useState(() => {
+    if (editing) {
+      const on = Object.fromEntries(tools.map((t) => [t.id, false]))
+      for (const tool of editing.tools) {
+        const match = tools.find((t) => t.apiId === tool)
+        if (match) on[match.id] = true
+      }
+      return on
+    }
+    return Object.fromEntries(tools.map((t) => [t.id, t.defaultOn]))
+  })
   const [saved, setSaved] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
 
   const selectedTools = tools.filter((t) => enabled[t.id])
 
@@ -68,26 +88,45 @@ export default function CreateAgent() {
     setEnabled((prev) => ({ ...prev, [id]: !prev[id] }))
   }
 
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault()
-    setSaved(true)
-    setTimeout(() => {
-      setSaved(false)
-      navigate('/dashboard')
-    }, 900)
+    setError('')
+    setBusy(true)
+    const payload = {
+      name,
+      role,
+      instructions,
+      provider,
+      step_limit: Number(maxSteps),
+      tools: selectedTools.map((t) => t.apiId),
+    }
+    try {
+      if (editing) await updateAgent(editing.id, payload)
+      else await createAgent(payload)
+      setSaved(true)
+      setTimeout(() => navigate('/agents'), 700)
+    } catch (err) {
+      setError(err.message)
+      setBusy(false)
+    }
   }
 
   return (
     <div className="px-8 py-7">
       <PageHeader
-        breadcrumb={['AI Agents', 'Create Agent']}
-        title="Create agent"
+        breadcrumb={['AI Agents', editing ? 'Edit Agent' : 'Create Agent']}
+        title={editing ? 'Edit agent' : 'Create agent'}
         subtitle="Give the agent a role, instructions and only the tools it needs."
       />
 
       <div className="grid grid-cols-[minmax(0,1fr)_340px] items-start gap-6">
         <Card className="px-7 py-6">
           <form onSubmit={submit} className="space-y-5">
+            {error ? (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13.5px] text-danger">
+                {error}
+              </div>
+            ) : null}
             <div className="grid grid-cols-2 gap-5">
               <Field label="Name">
                 <input
@@ -184,9 +223,10 @@ export default function CreateAgent() {
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-brand-600 px-5 py-2.5 text-[14px] font-semibold text-white shadow-sm hover:bg-brand-700"
+                disabled={busy}
+                className="rounded-lg bg-brand-600 px-5 py-2.5 text-[14px] font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-60"
               >
-                {saved ? 'Created' : 'Create agent'}
+                {saved ? 'Saved' : busy ? 'Saving…' : editing ? 'Save changes' : 'Create agent'}
               </button>
             </div>
           </form>
