@@ -3,13 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { UserRound, Plus } from 'lucide-react'
 import { Card, PageHeader, Avatar } from '../components/ui.jsx'
 import { api } from '../api/client.js'
-import {
-  createTask,
-  fetchActivity,
-  fetchAgents,
-  fetchSummary,
-  formatWhen,
-} from '../api/data.js'
+import { createTask, fetchActivity, fetchAgents, fetchSummary, formatWhen } from '../api/data.js'
+import { useLive } from '../live/useLive.js'
 import { timeline } from '../data/mock.js'
 
 const TRACK_MIN = 480 // 9 AM -> 5 PM
@@ -90,6 +85,18 @@ export default function Dashboard() {
       })
       .catch(() => setAgents([]))
   }, [])
+
+  // Live: any change on the backend refreshes the counters and the feed.
+  useLive(() => {
+    loadSummary()
+    loadActivity()
+    fetchAgents()
+      .then((list) => {
+        setAgents(list)
+        setAgentId((current) => current || list[0]?.id || '')
+      })
+      .catch(() => {})
+  })
 
   async function runTask(e) {
     e.preventDefault()

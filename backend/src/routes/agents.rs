@@ -181,10 +181,11 @@ pub async fn create(
     tx.commit().await?;
 
     tracing::info!(agent_id = %row.id, user_id = %claims.sub, "agent created");
-    crate::activity::record(&state.db, claims.sub, "Agent created", &name, "recorded").await;
+    crate::activity::record(&state, claims.sub, "Agent created", &name, "recorded").await;
     let id = row.id;
     let tools: Vec<(Uuid, String)> = payload.tools.into_iter().map(|t| (id, t)).collect();
     let out = to_out(row, &tools);
+    crate::events::emit(&state.events, claims.sub, "agent.created", &out);
     Ok((StatusCode::CREATED, Json(out)))
 }
 
@@ -253,10 +254,12 @@ pub async fn update(
     }
     tx.commit().await?;
 
-    crate::activity::record(&state.db, claims.sub, "Agent updated", &name, "recorded").await;
+    crate::activity::record(&state, claims.sub, "Agent updated", &name, "recorded").await;
 
     let tools = tools_for(&state, &[row.id]).await?;
-    Ok(Json(to_out(row, &tools)))
+    let out = to_out(row, &tools);
+    crate::events::emit(&state.events, claims.sub, "agent.updated", &out);
+    Ok(Json(out))
 }
 
 /// DELETE /api/v1/agents/{id} - 204 whether or not it existed for this user.
@@ -288,7 +291,13 @@ pub async fn destroy(
         return Err(ApiError::NotFound("agent not found".into()));
     }
 
-    crate::activity::record(&state.db, claims.sub, "Agent deleted", &name, "denied").await;
+    crate::activity::record(&state, claims.sub, "Agent deleted", &name, "denied").await;
+    crate::events::emit(
+        &state.events,
+        claims.sub,
+        "agent.deleted",
+        &serde_json::json!({ "id": id, "name": name }),
+    );
     tracing::info!(agent_id = %id, "agent deleted");
     Ok(StatusCode::NO_CONTENT)
 }

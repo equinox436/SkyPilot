@@ -7,6 +7,7 @@ import {
   formatBytes,
   formatWhen,
 } from '../api/data.js'
+import { useLive } from '../live/useLive.js'
 
 const tone = {
   Markdown: 'bg-brand-50 text-brand-700',
@@ -28,6 +29,11 @@ export default function Documents() {
         setDocs([])
       })
   }, [])
+
+  // Live: a file saved by an agent shows up immediately.
+  useLive(() => {
+    fetchDocuments().then(setDocs).catch(() => {})
+  })
 
   async function openDoc(doc) {
     setLoadingDoc(doc.id)

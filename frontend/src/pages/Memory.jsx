@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Brain, Plus, Trash2 } from 'lucide-react'
 import { PageHeader, Card } from '../components/ui.jsx'
 import { createMemory, deleteMemory, fetchAgents, fetchMemory, formatWhen } from '../api/data.js'
+import { useLive } from '../live/useLive.js'
 
 export default function Memory() {
   const [entries, setEntries] = useState(null) // null = loading
@@ -30,6 +31,11 @@ export default function Memory() {
       })
       .catch(() => setAgents([]))
   }, [])
+
+  // Live: another surface storing a memory updates this list too.
+  useLive(() => {
+    load()
+  })
 
   async function store(e) {
     e.preventDefault()

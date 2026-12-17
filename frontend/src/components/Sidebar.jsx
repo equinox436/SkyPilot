@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext.jsx'
+import { useLiveStatus } from '../live/useLive.js'
 import {
   LayoutDashboard,
   Users,
@@ -64,6 +65,7 @@ function isActive(pathname, to) {
 export default function Sidebar() {
   const pathname = window.location.pathname
   const { user, logout } = useAuth()
+  const live = useLiveStatus()
 
   return (
     <aside className="flex w-56 shrink-0 flex-col border-r border-slate-200 bg-white">
@@ -160,6 +162,28 @@ export default function Sidebar() {
         <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2.5 text-[12.5px] text-slate-600">
           <span className="h-2 w-2 rounded-full bg-success" />
           Browser worker online
+        </div>
+
+        <div
+          className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2.5 text-[12.5px] text-slate-600"
+          title="WebSocket connection to the backend"
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${
+              live === 'live'
+                ? 'bg-success'
+                : live === 'connecting' || live === 'reconnecting'
+                  ? 'animate-pulse bg-warning'
+                  : 'bg-slate-400'
+            }`}
+          />
+          {live === 'live'
+            ? 'Live updates on'
+            : live === 'connecting'
+              ? 'Connecting…'
+              : live === 'reconnecting'
+                ? 'Reconnecting…'
+                : 'Live updates off'}
         </div>
       </div>
     </aside>

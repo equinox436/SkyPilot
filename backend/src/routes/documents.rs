@@ -132,7 +132,7 @@ pub async fn create(
     .execute(&state.db)
     .await?;
 
-    activity::record(&state.db, claims.sub, "Saved file", title, "approved").await;
+    activity::record(&state, claims.sub, "Saved file", title, "approved").await;
 
     let row =
         sqlx::query_as::<_, DocumentRow>(&format!("{SELECT} WHERE d.id = $1 AND d.user_id = $2"))
@@ -141,7 +141,9 @@ pub async fn create(
             .fetch_one(&state.db)
             .await?;
 
-    Ok((StatusCode::CREATED, Json(to_out(row, true))))
+    let out = to_out(row, true);
+    crate::events::emit(&state.events, claims.sub, "document.created", &out);
+    Ok((StatusCode::CREATED, Json(out)))
 }
 
 /// DELETE /api/v1/documents/{id}
@@ -164,7 +166,13 @@ pub async fn destroy(
         .execute(&state.db)
         .await?;
 
-    activity::record(&state.db, claims.sub, "Deleted file", &row.title, "denied").await;
+    activity::record(&state, claims.sub, "Deleted file", &row.title, "denied").await;
+    crate::events::emit(
+        &state.events,
+        claims.sub,
+        "document.deleted",
+        &serde_json::json!({ "id": id }),
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { PageHeader, Card, Badge } from '../components/ui.jsx'
 import { fetchActivity, formatWhen } from '../api/data.js'
+import { useLive } from '../live/useLive.js'
 
 const resultLabel = {
   approved: 'Approved',
@@ -20,6 +21,11 @@ export default function ActivityHistory() {
         setRows([])
       })
   }, [])
+
+  // Live: audit rows arrive as they are written by the backend.
+  useLive(() => {
+    fetchActivity().then(setRows).catch(() => {})
+  })
 
   return (
     <div className="px-8 py-7">

@@ -26,6 +26,22 @@ export function getAccessToken() {
   return accessToken
 }
 
+/**
+ * Returns a usable access token, rotating the refresh token first when the
+ * current one is expired. Used before opening the WebSocket, which cannot
+ * attach an Authorization header.
+ *
+ * `null` means the session is definitively gone; a backend that is merely
+ * unreachable keeps the current token so the caller can retry later.
+ */
+export async function ensureFreshToken() {
+  if (accessToken && Date.now() < expiresAt) return accessToken
+  const outcome = await refreshSession()
+  if (outcome === 'ok') return accessToken
+  if (outcome === 'denied') return null
+  return accessToken || null
+}
+
 export function saveSession({ access_token, refresh_token, expires_in }) {
   accessToken = access_token
   expiresAt = Date.now() + (expires_in - 30) * 1000 // refresh 30s early
@@ -46,10 +62,20 @@ function notifyUnauthenticated() {
 }
 
 /** Exchanges the stored refresh token for a new pair. Deduplicates calls. */
+/**
+ * Rotates the refresh token and stores the new pair.
+ *
+ * Returns why the attempt ended, because the difference matters: `denied`
+ * means the session is genuinely gone, while `offline` means the backend was
+ * unreachable and the session must be kept for the next attempt. A network
+ * blip must never sign the user out.
+ *
+ * @returns {Promise<'ok' | 'denied' | 'offline'>}
+ */
 async function refreshSession() {
   if (refreshing) return refreshing
   const refreshToken = localStorage.getItem(REFRESH_KEY)
-  if (!refreshToken) return false
+  if (!refreshToken) return 'denied'
 
   refreshing = (async () => {
     try {
@@ -58,11 +84,11 @@ async function refreshSession() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken }),
       })
-      if (!res.ok) return false
+      if (!res.ok) return 'denied'
       saveSession(await res.json())
-      return true
+      return 'ok'
     } catch {
-      return false
+      return 'offline'
     } finally {
       refreshing = null
     }
@@ -76,8 +102,10 @@ async function refreshSession() {
  */
 export async function api(path, { method = 'GET', body, auth = true } = {}) {
   if (auth && accessToken && Date.now() > expiresAt) {
-    const ok = await refreshSession()
-    if (!ok) {
+    const outcome = await refreshSession()
+    // `offline` falls through: the request below still has a chance, and a
+    // failed connection is reported as such instead of as a sign-out.
+    if (outcome === 'denied') {
       notifyUnauthenticated()
       throw new Error('Your session expired. Please sign in again.')
     }
@@ -95,13 +123,21 @@ export async function api(path, { method = 'GET', body, auth = true } = {}) {
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
-    throw new Error('Cannot reach the SkyPilot backend. Is it running on :8080?')
+    const error = new Error('Cannot reach the SkyPilot backend. Is it running on :8080?')
+    error.offline = true
+    throw error
   }
 
   // One retry after a forced refresh when the server rejects the token.
   if (res.status === 401 && auth) {
-    const ok = await refreshSession()
-    if (ok) {
+    const outcome = await refreshSession()
+    if (outcome === 'offline') {
+      // Backend unreachable: keep the session, report the outage.
+      const error = new Error('Cannot reach the SkyPilot backend. Is it running on :8080?')
+      error.offline = true
+      throw error
+    }
+    if (outcome === 'ok') {
       res = await fetch(BASE + path, {
         method,
         headers: {

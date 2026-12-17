@@ -28,7 +28,7 @@ pub fn router() -> Router<AppState> {
                 .delete(agents::destroy),
         )
         .route("/tasks", get(tasks::list).post(tasks::create))
-        .route("/tasks/{id}", get(tasks::get_one))
+        .route("/tasks/{id}", get(tasks::get_one).patch(tasks::update))
         .route("/summary", get(agents::summary))
         .route("/activity", get(activity::list))
         .route("/memory", get(memory::list).post(memory::create))
@@ -39,7 +39,10 @@ pub fn router() -> Router<AppState> {
             get(documents::get_one).delete(documents::destroy),
         )
         .route("/marketplace", get(marketplace::list))
-        .route("/marketplace/{slug}/install", post(marketplace::install));
+        .route("/marketplace/{slug}/install", post(marketplace::install))
+        // Live channel; the token is passed as a query parameter because
+        // browsers cannot set headers on a WebSocket handshake.
+        .route("/ws", get(crate::ws::connect));
 
     Router::new()
         .route("/health", get(health::health))

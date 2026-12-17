@@ -4,6 +4,7 @@ import { Check, Pause, Square } from 'lucide-react'
 import { Card, PageHeader, Spinner } from '../components/ui.jsx'
 import { taskSteps, liveLog, taskList } from '../data/mock.js'
 import { fetchTask } from '../api/data.js'
+import { useLive } from '../live/useLive.js'
 
 const statusLabel = {
   queued: 'Queued',
@@ -78,6 +79,14 @@ export default function TaskDetail() {
       .then(setRealTask)
       .catch(() => setRealTask(undefined))
   }, [taskId, mockTask])
+
+  // Live: status transitions pushed by the worker land here as they happen.
+  useLive(() => {
+    if (mockTask) return
+    fetchTask(taskId)
+      .then(setRealTask)
+      .catch(() => setRealTask(undefined))
+  })
 
   const task = mockTask ?? realTask
   const title = task?.title ?? task?.prompt ?? 'Research the latest Rust frameworks'

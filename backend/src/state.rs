@@ -13,6 +13,8 @@ pub struct AppState {
     pub db: PgPool,
     pub config: std::sync::Arc<Config>,
     pub login_limiter: std::sync::Arc<LoginLimiter>,
+    /// Fan-out bus behind the `/api/v1/ws` live channel.
+    pub events: tokio::sync::broadcast::Sender<crate::events::Envelope>,
 }
 
 impl AppState {
@@ -29,6 +31,7 @@ impl AppState {
             db,
             config: std::sync::Arc::new(config),
             login_limiter: std::sync::Arc::new(LoginLimiter::default()),
+            events: crate::events::channel(),
         }
     }
 }

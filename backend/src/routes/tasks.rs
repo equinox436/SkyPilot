@@ -119,10 +119,68 @@ pub async fn create(
 
     // Keep the audit row short even when the prompt is long.
     let target: String = prompt.chars().take(96).collect();
-    activity::record(&state.db, claims.sub, "Task queued", &target, "recorded").await;
+    activity::record(&state, claims.sub, "Task queued", &target, "recorded").await;
 
     tracing::info!(task_id = %row.id, user_id = %claims.sub, "task created");
-    Ok((StatusCode::CREATED, Json(to_out(row))))
+    let out = to_out(row);
+    crate::events::emit(&state.events, claims.sub, "task.created", &out);
+    Ok((StatusCode::CREATED, Json(out)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateTask {
+    pub status: String,
+}
+
+const STATUSES: [&str; 5] = ["queued", "running", "waiting", "completed", "failed"];
+
+/// PATCH /api/v1/tasks/{id} - advance a task's status.
+///
+/// This is the hook the browser worker drives: it moves a task through
+/// `queued → running → waiting/completed/failed` and every open dashboard sees
+/// the change without reloading.
+pub async fn update(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<UpdateTask>,
+) -> ApiResult<Json<TaskOut>> {
+    if !STATUSES.contains(&payload.status.as_str()) {
+        return Err(ApiError::BadRequest(format!(
+            "status must be one of {}",
+            STATUSES.join(", ")
+        )));
+    }
+
+    sqlx::query("UPDATE tasks SET status = $3, updated_at = now() WHERE id = $1 AND user_id = $2")
+        .bind(id)
+        .bind(claims.sub)
+        .bind(&payload.status)
+        .execute(&state.db)
+        .await?;
+
+    // Re-read with the join so the response carries the agent name.
+    let row =
+        sqlx::query_as::<_, TaskRow>(&format!("{TASK_SELECT} WHERE t.id = $1 AND t.user_id = $2"))
+            .bind(id)
+            .bind(claims.sub)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| ApiError::NotFound("task not found".into()))?;
+
+    let target: String = row.prompt.chars().take(96).collect();
+    activity::record(
+        &state,
+        claims.sub,
+        &format!("Task moved to {}", payload.status),
+        &target,
+        "recorded",
+    )
+    .await;
+
+    let out = to_out(row);
+    crate::events::emit(&state.events, claims.sub, "task.updated", &out);
+    Ok(Json(out))
 }
 
 fn to_out(row: TaskRow) -> TaskOut {

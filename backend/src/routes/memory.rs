@@ -86,7 +86,7 @@ pub async fn create(
         .execute(&state.db)
         .await?;
 
-    activity::record(&state.db, claims.sub, "Stored memory", content, "recorded").await;
+    activity::record(&state, claims.sub, "Stored memory", content, "recorded").await;
 
     let row =
         sqlx::query_as::<_, MemoryRow>(&format!("{SELECT} WHERE m.id = $1 AND m.user_id = $2"))
@@ -95,7 +95,9 @@ pub async fn create(
             .fetch_one(&state.db)
             .await?;
 
-    Ok((StatusCode::CREATED, Json(to_out(row))))
+    let out = to_out(row);
+    crate::events::emit(&state.events, claims.sub, "memory.created", &out);
+    Ok((StatusCode::CREATED, Json(out)))
 }
 
 /// DELETE /api/v1/memory/{id} - forget one entry.
@@ -115,7 +117,13 @@ pub async fn destroy(
         return Err(ApiError::NotFound("memory not found".into()));
     }
 
-    activity::record(&state.db, claims.sub, "Forgot memory", "", "recorded").await;
+    activity::record(&state, claims.sub, "Forgot memory", "", "recorded").await;
+    crate::events::emit(
+        &state.events,
+        claims.sub,
+        "memory.deleted",
+        &serde_json::json!({ "id": id }),
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Pencil, Trash2, Plus } from 'lucide-react'
 import { Card, PageHeader, Badge } from '../components/ui.jsx'
 import { deleteAgent, fetchAgents, TOOL_LABELS } from '../api/data.js'
+import { useLive } from '../live/useLive.js'
 
 export default function Agents() {
   const navigate = useNavigate()
@@ -21,6 +22,11 @@ export default function Agents() {
   useEffect(() => {
     load()
   }, [])
+
+  // Live: installing, editing or deleting an agent refreshes the grid.
+  useLive(() => {
+    load()
+  })
 
   async function remove(agent) {
     if (!window.confirm(`Delete "${agent.name}"? Its tasks stay, but lose their agent.`)) {

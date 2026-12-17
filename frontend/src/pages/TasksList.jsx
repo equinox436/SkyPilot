@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { RotateCw, Search } from 'lucide-react'
 import { PageHeader, Card, Badge } from '../components/ui.jsx'
 import { fetchTasks } from '../api/data.js'
+import { useLive } from '../live/useLive.js'
 
 const filters = ['All', 'Queued', 'Running', 'Waiting for approval', 'Completed', 'Failed']
 
@@ -46,6 +47,11 @@ export default function TasksList() {
         setTasks([])
       })
   }, [])
+
+  // Live: the worker moving a task updates this list without a reload.
+  useLive(() => {
+    fetchTasks().then(setTasks).catch(() => {})
+  })
 
   const rows = (tasks ?? []).filter(
     (t) =>

@@ -11,7 +11,7 @@ week 14, Release 1.0 at the end of week 20.
 
 ```
 backend/      Rust + Axum API, PostgreSQL (SQLx), JWT auth        [Phase 1-2, 5-6 done]
-frontend/     React + Vite + Tailwind dashboard, wired to API    [Phase 3-5 done]
+frontend/     React + Vite + Tailwind dashboard, wired to API    [Phase 3-6 done]
 worker/       Node.js + Playwright browser agent                 [Phase 7, planned]
 desktop/      Tauri desktop app                                  [Phase 8, planned]
 ```
@@ -20,8 +20,10 @@ What works end to end today: register / sign in / stay signed in (refresh
 rotation) / sign out, create-edit-delete agents, install marketplace templates,
 queue tasks from the dashboard, store and forget memory, open and delete
 documents, and see live counts, lists and an audit trail served by the API.
-Still UI-only mock data: workflows, integrations, and the desktop control
-panels (those need the worker and Tauri app).
+Task status changes, new audit rows and CRUD actions are pushed to open
+dashboards over a WebSocket, so progress appears without a page reload. Still
+UI-only mock data: workflows, integrations, and the desktop control panels
+(those need the worker and Tauri app).
 
 ## Quick start (local)
 
@@ -57,6 +59,7 @@ cd frontend && npm install && npm run dev # http://localhost:5173
 | GET | `/api/v1/tasks` | Bearer | List the signed-in user's tasks, newest first |
 | POST | `/api/v1/tasks` | Bearer | Queue a task (quick task input) |
 | GET | `/api/v1/tasks/{id}` | Bearer | One task; 404 if it belongs to someone else |
+| PATCH | `/api/v1/tasks/{id}` | Bearer | Advance a task's status (`queued`/`running`/`waiting`/`completed`/`failed`) |
 | GET | `/api/v1/marketplace` | Bearer | Agent templates with this account's install state |
 | POST | `/api/v1/marketplace/{slug}/install` | Bearer | Clone a template into My Agents (once per user) |
 | GET | `/api/v1/activity` | Bearer | Append-only audit trail, newest first (read-only) |
@@ -67,6 +70,13 @@ cd frontend && npm install && npm run dev # http://localhost:5173
 | POST | `/api/v1/documents` | Bearer | Record a file an agent produced |
 | GET | `/api/v1/documents/{id}` | Bearer | One document including its content |
 | DELETE | `/api/v1/documents/{id}` | Bearer | Delete a document |
+| GET | `/api/v1/ws?token=<jwt>` | Query | WebSocket: `{ kind, data }` events for this user's changes |
+
+Events are fan-out per account: `hello` on connect, then `task.created`,
+`task.updated`, `agent.*`, `memory.*`, `document.*`, `marketplace.installed`
+and `activity.created` as they happen. Invalid or missing tokens are rejected
+with a plain `401` before the upgrade. The dashboard opens one shared socket
+(reconnects with backoff) and refetches whatever is on screen.
 
 Security rules implemented so far: Argon2 password hashing, short-lived access
 tokens, refresh-token rotation with only the SHA-256 hash stored, login rate

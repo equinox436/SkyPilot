@@ -146,7 +146,7 @@ pub async fn install(
     tx.commit().await?;
 
     activity::record(
-        &state.db,
+        &state,
         claims.sub,
         "Installed template",
         &template.name,
@@ -157,18 +157,18 @@ pub async fn install(
     let mut tools = template.tools;
     tools.sort();
 
+    let out = AgentOut {
+        id: row.0,
+        name: template.name,
+        role: template.role,
+        instructions: template.description,
+        provider: template.provider,
+        step_limit: template.step_limit,
+        tools,
+        created_at: row.1,
+    };
+    crate::events::emit(&state.events, claims.sub, "agent.created", &out);
+
     tracing::info!(slug = %slug, user_id = %claims.sub, "template installed");
-    Ok((
-        StatusCode::CREATED,
-        Json(AgentOut {
-            id: row.0,
-            name: template.name,
-            role: template.role,
-            instructions: template.description,
-            provider: template.provider,
-            step_limit: template.step_limit,
-            tools,
-            created_at: row.1,
-        }),
-    ))
+    Ok((StatusCode::CREATED, Json(out)))
 }

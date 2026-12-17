@@ -35,14 +35,26 @@ export function AuthProvider({ children }) {
         if (!cancelled) setStatus('anonymous')
         return
       }
-      try {
-        const me = await api('/api/v1/users/me')
+
+      // A backend that is restarting is not a dead session: retry a couple of
+      // times, and never throw away the refresh token over a network error.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (attempt) await new Promise((resolve) => setTimeout(resolve, 1500))
         if (cancelled) return
-        adopt(me)
-      } catch {
-        if (!cancelled) {
+        try {
+          const me = await api('/api/v1/users/me')
+          if (!cancelled) adopt(me)
+          return
+        } catch (err) {
+          if (cancelled) return
+          if (err?.offline && attempt < 2) continue
+          if (err?.offline) {
+            setStatus('anonymous')
+            return
+          }
           clearSession()
           setStatus('anonymous')
+          return
         }
       }
     })()

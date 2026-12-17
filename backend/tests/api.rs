@@ -49,6 +49,16 @@ async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, Value) {
     (status, value)
 }
 
+/// Sends a request and returns only the status. Used where the body is not
+/// JSON — a WebSocket upgrade responds with `101 Switching Protocols`.
+async fn send_status(app: &axum::Router, req: Request<Body>) -> StatusCode {
+    app.clone()
+        .oneshot(req)
+        .await
+        .expect("request succeeds")
+        .status()
+}
+
 async fn post_json(app: &axum::Router, path: &str, body: Value) -> (StatusCode, Value) {
     let req = Request::builder()
         .method("POST")
@@ -868,6 +878,130 @@ async fn activity_records_actions_and_stays_private() {
         .map(|r| r["action"].as_str().unwrap())
         .collect();
     assert!(actions.contains(&"Agent deleted"), "{actions:?}");
+}
+
+// -------------------------------------------------------------------- ws ----
+
+#[tokio::test]
+async fn websocket_handshake_requires_a_valid_access_token() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "ws").await;
+
+    let upgrade_request = |uri: String| {
+        Request::builder()
+            .uri(uri)
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    // No token at all: rejected before the socket is ever upgraded.
+    let status = send_status(&app, upgrade_request("/api/v1/ws".into())).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "missing token is not an upgrade"
+    );
+
+    // Garbage token: plain 401, not a socket.
+    let status = send_status(&app, upgrade_request("/api/v1/ws?token=not-a-jwt".into())).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // A valid token passes authentication and reaches the upgrade step. The
+    // harness itself has no live connection to switch protocols on, so axum
+    // answers 426 here — anything else would mean auth was skipped.
+    let status = send_status(&app, upgrade_request(format!("/api/v1/ws?token={token}"))).await;
+    assert_eq!(
+        status,
+        StatusCode::UPGRADE_REQUIRED,
+        "valid token gets past auth to the upgrade"
+    );
+}
+
+// ------------------------------------------------------------- task state ---
+
+#[tokio::test]
+async fn task_status_can_be_advanced_and_broadcast() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "worker").await;
+
+    let (_, task) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/tasks",
+        Some(json!({ "prompt": "Run the browser checks" })),
+    )
+    .await;
+    let id = task["id"].as_str().unwrap().to_string();
+    assert_eq!(task["status"], "queued");
+
+    // The worker marks it running, then finished.
+    let (status, updated) = authed(
+        &app,
+        &token,
+        "PATCH",
+        &format!("/api/v1/tasks/{id}"),
+        Some(json!({ "status": "running" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["status"], "running");
+
+    let (status, updated) = authed(
+        &app,
+        &token,
+        "PATCH",
+        &format!("/api/v1/tasks/{id}"),
+        Some(json!({ "status": "completed" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["status"], "completed");
+
+    // The dashboard counters follow.
+    let (_, summary) = authed(&app, &token, "GET", "/api/v1/summary", None).await;
+    assert_eq!(summary["completed_tasks"], 1);
+    assert_eq!(summary["running_tasks"], 0);
+
+    // Unknown statuses are rejected, not stored.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "PATCH",
+        &format!("/api/v1/tasks/{id}"),
+        Some(json!({ "status": "exploded" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // And another account cannot touch it.
+    let (_, other) = signed_in(&app, "worker-other").await;
+    let (status, _) = authed(
+        &app,
+        &other,
+        "PATCH",
+        &format!("/api/v1/tasks/{id}"),
+        Some(json!({ "status": "failed" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The status change is in the audit trail.
+    let (_, rows) = authed(&app, &token, "GET", "/api/v1/activity", None).await;
+    let actions: Vec<&str> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["action"].as_str().unwrap())
+        .collect();
+    assert!(
+        actions.contains(&"Task moved to completed"),
+        "audit trail records transitions: {actions:?}"
+    );
 }
 
 // -------------------------------------------------------------- unknown -----
