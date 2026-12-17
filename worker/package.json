@@ -1,0 +1,18 @@
+{
+  "name": "skypilot-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SkyPilot Playwright browser worker: claims queued tasks and runs them",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "once": "node src/index.js --once",
+    "doctor": "node scripts/doctor.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.49.0"
+  }
+}

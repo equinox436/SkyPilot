@@ -15,6 +15,8 @@ pub struct AppState {
     pub login_limiter: std::sync::Arc<LoginLimiter>,
     /// Fan-out bus behind the `/api/v1/ws` live channel.
     pub events: tokio::sync::broadcast::Sender<crate::events::Envelope>,
+    /// When the browser worker last called in; drives the sidebar indicator.
+    pub worker_seen: std::sync::Arc<std::sync::Mutex<Option<Instant>>>,
 }
 
 impl AppState {
@@ -32,7 +34,26 @@ impl AppState {
             config: std::sync::Arc::new(config),
             login_limiter: std::sync::Arc::new(LoginLimiter::default()),
             events: crate::events::channel(),
+            worker_seen: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
+    }
+
+    /// Records a worker call. Any authenticated worker endpoint refreshes it.
+    pub fn touch_worker(&self) {
+        let mut seen = self
+            .worker_seen
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        *seen = Some(Instant::now());
+    }
+
+    /// The worker is "online" when it checked in recently.
+    pub fn worker_online(&self) -> bool {
+        let seen = self
+            .worker_seen
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        seen.is_some_and(|at| at.elapsed() < Duration::from_secs(45))
     }
 }
 

@@ -19,6 +19,16 @@ export const fetchTasks = () => api('/api/v1/tasks')
 
 export const fetchTask = (id) => api(`/api/v1/tasks/${id}`)
 
+/** Move a task to a new status (used to stop a running task). */
+export const updateTaskStatus = (id, status) =>
+  api(`/api/v1/tasks/${id}`, { method: 'PATCH', body: { status } })
+
+/** The worker's narrated progress for one task, oldest first. */
+export const fetchTaskSteps = (id) => api(`/api/v1/tasks/${id}/steps`)
+
+/** Whether a browser worker has checked in recently (sidebar indicator). */
+export const fetchWorkerStatus = () => api('/api/v1/worker/status')
+
 export const createTask = (prompt, agentId) =>
   apiPost('/api/v1/tasks', { prompt, agent_id: agentId ?? null })
 

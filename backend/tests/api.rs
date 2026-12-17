@@ -14,6 +14,12 @@ use uuid::Uuid;
 use skypilot_backend::{build_router, run_migrations, AppState, Config};
 
 async fn test_app() -> axum::Router {
+    // The default test config keeps rotation strict (grace 0) so replay is
+    // rejected immediately; tests that want a window use `test_app_with`.
+    test_app_with(|_| {}).await
+}
+
+async fn test_app_with(configure: impl FnOnce(&mut Config)) -> axum::Router {
     let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to run integration tests");
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
@@ -22,14 +28,27 @@ async fn test_app() -> axum::Router {
         .expect("connect to test database");
     run_migrations(&pool).await.expect("run migrations");
 
-    let config = Config {
+    // Earlier runs leave queued tasks behind. The worker test drains the
+    // queue, so clear anything stale (never a task created by a test that is
+    // running right now).
+    sqlx::query(
+        "DELETE FROM tasks WHERE status = 'queued' AND created_at < now() - interval '1 hour'",
+    )
+    .execute(&pool)
+    .await
+    .expect("clean stale queued tasks");
+
+    let mut config = Config {
         database_url: url,
         jwt_secret: "integration-test-secret-that-is-32-chars".into(),
         access_ttl_secs: 300,
         refresh_ttl_secs: 86_400,
         bind_addr: "127.0.0.1:0".into(),
         cors_allow_origin: "*".into(),
+        worker_token: "test-worker-token".into(),
+        refresh_grace_secs: 0,
     };
+    configure(&mut config);
     build_router(AppState::from_pool(pool, config))
 }
 
@@ -288,6 +307,77 @@ async fn refresh_rotates_and_invalidates_the_old_token() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_lost_refresh_response_can_be_retried_inside_the_window() {
+    // The connection can drop after the server has rotated the token but
+    // before the client receives the reply. Retrying the same token must
+    // still work, or a network blip signs the user out on the next reload.
+    let app = test_app_with(|config| config.refresh_grace_secs = 300).await;
+    let email = unique_email("grace");
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/auth/register",
+        json!({ "email": email, "password": "correct-horse-battery" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let refresh = body["refresh_token"].as_str().unwrap().to_string();
+
+    let (status, _) = post_json(
+        &app,
+        "/api/v1/auth/refresh",
+        json!({ "refresh_token": refresh }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The reply never arrived, so the client presents the same token again.
+    let (status, retried) = post_json(
+        &app,
+        "/api/v1/auth/refresh",
+        json!({ "refresh_token": refresh }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "retry inside the window succeeds");
+    assert_ne!(
+        retried["refresh_token"].as_str().unwrap(),
+        refresh,
+        "each retry still rotates"
+    );
+}
+
+#[tokio::test]
+async fn the_grace_window_eventually_closes() {
+    let app = test_app_with(|config| config.refresh_grace_secs = 1).await;
+    let email = unique_email("grace-close");
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/auth/register",
+        json!({ "email": email, "password": "correct-horse-battery" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let refresh = body["refresh_token"].as_str().unwrap().to_string();
+
+    let (status, _) = post_json(
+        &app,
+        "/api/v1/auth/refresh",
+        json!({ "refresh_token": refresh }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+
+    let (status, _) = post_json(
+        &app,
+        "/api/v1/auth/refresh",
+        json!({ "refresh_token": refresh }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "window has closed");
 }
 
 #[tokio::test]
@@ -1002,6 +1092,295 @@ async fn task_status_can_be_advanced_and_broadcast() {
         actions.contains(&"Task moved to completed"),
         "audit trail records transitions: {actions:?}"
     );
+}
+
+// ---------------------------------------------------------------- worker ----
+
+const WORKER: &str = "test-worker-token";
+
+fn worker_req(method: &str, path: &str, token: Option<&str>, body: Option<Value>) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "application/json");
+    if let Some(value) = token {
+        builder = builder.header("x-worker-token", value);
+    }
+    match body {
+        Some(b) => builder.body(Body::from(b.to_string())).unwrap(),
+        None => builder.body(Body::empty()).unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn worker_endpoints_demand_the_shared_secret() {
+    let app = test_app().await;
+
+    // No secret at all.
+    let status = send_status(
+        &app,
+        worker_req("POST", "/api/v1/worker/tasks/claim", None, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // A wrong secret is as useless as none.
+    let status = send_status(
+        &app,
+        worker_req("POST", "/api/v1/worker/tasks/claim", Some("nope"), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // A user's access token is not a worker credential either.
+    let (_, token) = signed_in(&app, "worker-auth").await;
+    let status = send_status(
+        &app,
+        worker_req(
+            "POST",
+            "/api/v1/worker/tasks/claim",
+            Some(token.as_str()),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // The right secret gets through: an unknown task is 404, never 401.
+    // (A step is used rather than a claim so this test never takes work
+    // away from the test that owns the queue.)
+    let probe = Uuid::new_v4();
+    let (status, _) = send(
+        &app,
+        worker_req(
+            "POST",
+            &format!("/api/v1/worker/tasks/{probe}/steps"),
+            Some(WORKER),
+            Some(json!({ "message": "ping" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn worker_claims_narrates_and_finishes_a_task() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "worker-run").await;
+
+    // An agent with tools, so the worker learns what it is allowed to do.
+    let (_, agent) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/agents",
+        Some(json!({
+            "name": "Browser Scout",
+            "role": "Researcher",
+            "instructions": "Cite every source you open.",
+            "tools": ["web_browsing", "document_writer"],
+        })),
+    )
+    .await;
+    let agent_id = agent["id"].as_str().unwrap().to_string();
+
+    let (_, task) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/tasks",
+        Some(json!({ "prompt": "Research Axum middleware", "agent_id": agent_id })),
+    )
+    .await;
+    let task_id = task["id"].as_str().unwrap().to_string();
+    assert_eq!(task["status"], "queued");
+
+    // The queue is shared with the other tests running against this database,
+    // so claim until our own task comes up.
+    let mut claim = Value::Null;
+    for _ in 0..100 {
+        let (status, body) = send(
+            &app,
+            worker_req("POST", "/api/v1/worker/tasks/claim", Some(WORKER), None),
+        )
+        .await;
+        if status != StatusCode::CREATED {
+            break;
+        }
+        if body["task"]["id"] == task_id.as_str() {
+            claim = body;
+            break;
+        }
+    }
+    assert_eq!(
+        claim["task"]["id"],
+        task_id.as_str(),
+        "our task is claimable"
+    );
+    assert_eq!(claim["task"]["status"], "running");
+    assert_eq!(claim["agent"]["name"], "Browser Scout");
+    assert_eq!(
+        claim["agent"]["instructions"],
+        "Cite every source you open."
+    );
+    assert!(
+        claim["agent"]["tools"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("web_browsing")),
+        "tool allow-list travels with the claim: {}",
+        claim["agent"]["tools"]
+    );
+
+    // A claimed task can never be handed out twice.
+    let (status, body) = send(
+        &app,
+        worker_req("POST", "/api/v1/worker/tasks/claim", Some(WORKER), None),
+    )
+    .await;
+    assert!(
+        status == StatusCode::NOT_FOUND || body["task"]["id"] != task_id.as_str(),
+        "task must not be claimed twice"
+    );
+
+    // Narrate progress; steps are numbered in order.
+    let steps_path = format!("/api/v1/worker/tasks/{task_id}/steps");
+    let (status, step) = send(
+        &app,
+        worker_req(
+            "POST",
+            &steps_path,
+            Some(WORKER),
+            Some(json!({ "kind": "browser", "message": "Opened https://example.com" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{step}");
+    assert_eq!(step["seq"], 1);
+    assert_eq!(step["kind"], "browser");
+
+    let (_, step) = send(
+        &app,
+        worker_req(
+            "POST",
+            &steps_path,
+            Some(WORKER),
+            Some(json!({ "message": "Collected 12 results" })),
+        ),
+    )
+    .await;
+    assert_eq!(step["seq"], 2);
+    assert_eq!(step["kind"], "log", "kind defaults to log");
+
+    // Unknown step kinds are refused.
+    let (status, _) = send(
+        &app,
+        worker_req(
+            "POST",
+            &steps_path,
+            Some(WORKER),
+            Some(json!({ "kind": "shout", "message": "loud" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // The owner sees the narration, oldest first.
+    let (_, rows) = authed(
+        &app,
+        &token,
+        "GET",
+        &format!("/api/v1/tasks/{task_id}/steps"),
+        None,
+    )
+    .await;
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["message"], "Opened https://example.com");
+    assert_eq!(rows[1]["message"], "Collected 12 results");
+
+    // Finish with a result; the dashboard counters follow.
+    let (status, done) = send(
+        &app,
+        worker_req(
+            "POST",
+            &format!("/api/v1/worker/tasks/{task_id}/finish"),
+            Some(WORKER),
+            Some(json!({ "status": "completed", "result": "3 sources collected" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["status"], "completed");
+    assert_eq!(done["result"], "3 sources collected");
+
+    let (_, summary) = authed(&app, &token, "GET", "/api/v1/summary", None).await;
+    assert_eq!(summary["completed_tasks"], 1);
+
+    // Only terminal statuses are allowed.
+    let (status, _) = send(
+        &app,
+        worker_req(
+            "POST",
+            &format!("/api/v1/worker/tasks/{task_id}/finish"),
+            Some(WORKER),
+            Some(json!({ "status": "running" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn worker_progress_is_scoped_and_status_is_reported() {
+    let app = test_app().await;
+    let (_, owner) = signed_in(&app, "steps-owner").await;
+    let (_, stranger) = signed_in(&app, "steps-stranger").await;
+
+    let (_, task) = authed(
+        &app,
+        &owner,
+        "POST",
+        "/api/v1/tasks",
+        Some(json!({ "prompt": "Scan the news" })),
+    )
+    .await;
+    let id = task["id"].as_str().unwrap().to_string();
+
+    // Nothing has checked in yet, so the sidebar would say offline.
+    let (_, status) = authed(&app, &owner, "GET", "/api/v1/worker/status", None).await;
+    assert_eq!(status["online"], false);
+
+    // A step from the worker doubles as a heartbeat.
+    let (status_code, _) = send(
+        &app,
+        worker_req(
+            "POST",
+            &format!("/api/v1/worker/tasks/{id}/steps"),
+            Some(WORKER),
+            Some(json!({ "message": "browsing" })),
+        ),
+    )
+    .await;
+    assert_eq!(status_code, StatusCode::CREATED);
+
+    let (_, status) = authed(&app, &owner, "GET", "/api/v1/worker/status", None).await;
+    assert_eq!(status["online"], true);
+
+    // Another account sees neither the task nor its narration.
+    let (status_code, _) = authed(
+        &app,
+        &stranger,
+        "GET",
+        &format!("/api/v1/tasks/{id}/steps"),
+        None,
+    )
+    .await;
+    assert_eq!(status_code, StatusCode::NOT_FOUND);
+
+    let (status_code, _) =
+        authed(&app, &stranger, "GET", &format!("/api/v1/tasks/{id}"), None).await;
+    assert_eq!(status_code, StatusCode::NOT_FOUND);
 }
 
 // -------------------------------------------------------------- unknown -----

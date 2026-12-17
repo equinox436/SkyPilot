@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { RotateCw, Search } from 'lucide-react'
 import { PageHeader, Card, Badge } from '../components/ui.jsx'
-import { fetchTasks } from '../api/data.js'
+import { fetchTasks, updateTaskStatus } from '../api/data.js'
 import { useLive } from '../live/useLive.js'
 
 const filters = ['All', 'Queued', 'Running', 'Waiting for approval', 'Completed', 'Failed']
@@ -131,9 +131,15 @@ export default function TasksList() {
                   <td className="py-3.5 text-right">
                     {task.status === 'failed' ? (
                       <button
-                        onClick={(e) => {
+                        onClick={async (e) => {
                           e.stopPropagation()
-                          navigate(`/tasks/${task.id}`)
+                          // Put it back in the queue; the live channel
+                          // refreshes this row as soon as the API answers.
+                          try {
+                            await updateTaskStatus(task.id, 'queued')
+                          } catch {
+                            /* already refreshed by the live event */
+                          }
                         }}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[13px] font-medium text-slate-700 hover:bg-slate-50"
                       >

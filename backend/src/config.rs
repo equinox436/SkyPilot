@@ -10,6 +10,10 @@ pub struct Config {
     pub refresh_ttl_secs: i64,
     pub bind_addr: String,
     pub cors_allow_origin: String,
+    /// Shared secret the browser worker sends in `x-worker-token`.
+    pub worker_token: String,
+    /// Seconds a rotated refresh token may still be presented for.
+    pub refresh_grace_secs: i64,
 }
 
 impl Config {
@@ -28,6 +32,9 @@ impl Config {
             bind_addr: std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into()),
             cors_allow_origin: std::env::var("CORS_ALLOW_ORIGIN")
                 .unwrap_or_else(|_| "http://localhost:5173".into()),
+            worker_token: std::env::var("WORKER_TOKEN")
+                .unwrap_or_else(|_| "skypilot-local-worker".into()),
+            refresh_grace_secs: int_env("REFRESH_GRACE_SECS", 60)?,
         })
     }
 }

@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext.jsx'
+import { fetchWorkerStatus } from '../api/data.js'
 import { useLiveStatus } from '../live/useLive.js'
 import {
   LayoutDashboard,
@@ -66,6 +68,28 @@ export default function Sidebar() {
   const pathname = window.location.pathname
   const { user, logout } = useAuth()
   const live = useLiveStatus()
+  const [workerOnline, setWorkerOnline] = useState(false)
+
+  // The worker reports in with every claim/step, so a short poll is enough
+  // to know whether one is actually running.
+  useEffect(() => {
+    let cancelled = false
+    const check = () =>
+      fetchWorkerStatus()
+        .then((status) => {
+          if (!cancelled) setWorkerOnline(Boolean(status?.online))
+        })
+        .catch(() => {
+          if (!cancelled) setWorkerOnline(false)
+        })
+
+    check()
+    const id = setInterval(check, 20000)
+    return () => {
+      cancelled = true
+      clearInterval(id)
+    }
+  }, [])
 
   return (
     <aside className="flex w-56 shrink-0 flex-col border-r border-slate-200 bg-white">
@@ -159,9 +183,16 @@ export default function Sidebar() {
           </div>
         ) : null}
 
-        <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2.5 text-[12.5px] text-slate-600">
-          <span className="h-2 w-2 rounded-full bg-success" />
-          Browser worker online
+        <div
+          className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2.5 text-[12.5px] text-slate-600"
+          title="Playwright worker polling for queued tasks"
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${
+              workerOnline ? 'bg-success' : 'bg-slate-300'
+            }`}
+          />
+          {workerOnline ? 'Browser worker online' : 'Browser worker offline'}
         </div>
 
         <div

@@ -17,6 +17,7 @@ struct TaskRow {
     status: String,
     agent_id: Option<Uuid>,
     agent_name: Option<String>,
+    result: Option<String>,
     created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -27,6 +28,8 @@ pub struct TaskOut {
     pub status: String,
     pub agent_id: Option<Uuid>,
     pub agent: Option<String>,
+    /// Final answer written by the worker, once the task is done.
+    pub result: Option<String>,
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -37,7 +40,7 @@ pub struct CreateTask {
 }
 
 const TASK_SELECT: &str = "SELECT t.id, t.prompt, t.status, t.agent_id, a.name AS agent_name, \
-                           t.created_at FROM tasks t \
+                           t.result, t.created_at FROM tasks t \
                            LEFT JOIN agents a ON a.id = t.agent_id AND a.user_id = t.user_id";
 
 /// GET /api/v1/tasks - newest first, only this user's tasks.
@@ -190,6 +193,36 @@ fn to_out(row: TaskRow) -> TaskOut {
         status: row.status,
         agent_id: row.agent_id,
         agent: row.agent_name,
+        result: row.result,
         created_at: row.created_at,
     }
+}
+
+/// Loads a task by id alone — used by the worker, which acts for any account.
+pub(crate) async fn load_any(state: &AppState, id: Uuid) -> ApiResult<Option<TaskOut>> {
+    let row = sqlx::query_as::<_, TaskRow>(&format!("{TASK_SELECT} WHERE t.id = $1"))
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?;
+
+    Ok(row.map(to_out))
+}
+
+/// GET /api/v1/tasks/{id}/steps - the worker's narrated progress, oldest first.
+pub async fn steps(
+    State(state): State<AppState>,
+    AuthUser(claims): AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<crate::routes::worker::StepOut>>> {
+    let owned: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM tasks WHERE id = $1 AND user_id = $2")
+            .bind(id)
+            .bind(claims.sub)
+            .fetch_optional(&state.db)
+            .await?;
+    if owned.is_none() {
+        return Err(ApiError::NotFound("task not found".into()));
+    }
+
+    Ok(Json(crate::routes::worker::list_steps(&state, id).await?))
 }

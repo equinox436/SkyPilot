@@ -175,13 +175,18 @@ pub async fn login(
 /// Refresh tokens are opaque random strings (only their SHA-256 hash is
 /// stored), so they are looked up directly rather than decoded like the
 /// signed access token.
+///
+/// Rotation marks the token instead of deleting it and keeps it replayable
+/// for `refresh_grace_secs`. Without that window, a refresh response lost to
+/// a dropped connection would leave the client holding a token the server
+/// already retired — and sign it out on the next reload.
 pub async fn refresh(
     State(state): State<AppState>,
     Json(req): Json<RefreshRequest>,
 ) -> ApiResult<Json<TokenResponse>> {
     let token_hash = hash_refresh_token(&req.refresh_token);
-    let row = sqlx::query_as::<_, (Uuid, Uuid, String)>(
-        "SELECT rt.id, rt.user_id, u.email \
+    let row = sqlx::query_as::<_, (Uuid, Uuid, String, Option<chrono::DateTime<chrono::Utc>>)>(
+        "SELECT rt.id, rt.user_id, u.email, rt.replaced_at \
          FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id \
          WHERE rt.token_hash = $1 AND rt.expires_at > now()",
     )
@@ -189,7 +194,7 @@ pub async fn refresh(
     .fetch_optional(&state.db)
     .await?;
 
-    let (token_id, user_id, email) = match row {
+    let (token_id, user_id, email, replaced_at) = match row {
         Some(r) => r,
         None => {
             return Err(ApiError::Unauthorized(
@@ -198,11 +203,23 @@ pub async fn refresh(
         }
     };
 
-    // Rotation: consume the used token before issuing the replacement.
-    sqlx::query("DELETE FROM refresh_tokens WHERE id = $1")
-        .bind(token_id)
-        .execute(&state.db)
-        .await?;
+    match replaced_at {
+        // First use: mark it, then hand out the replacement.
+        None => {
+            sqlx::query("UPDATE refresh_tokens SET replaced_at = now() WHERE id = $1")
+                .bind(token_id)
+                .execute(&state.db)
+                .await?;
+        }
+        // Already rotated: allow the retry only while the window is open.
+        Some(used_at) => {
+            if Utc::now() - used_at >= Duration::seconds(state.config.refresh_grace_secs) {
+                return Err(ApiError::Unauthorized(
+                    "refresh token is no longer valid".into(),
+                ));
+            }
+        }
+    }
 
     tracing::info!(user_id = %user_id, "refresh token rotated");
     Ok(Json(issue_pair(&state, user_id, &email).await?))

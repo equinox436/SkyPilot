@@ -12,6 +12,7 @@ pub mod marketplace;
 pub mod memory;
 pub mod tasks;
 pub mod users;
+pub mod worker;
 
 /// All HTTP routes. Unversioned probes live at the root, product API under
 /// `/api/v1`.
@@ -29,6 +30,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/tasks", get(tasks::list).post(tasks::create))
         .route("/tasks/{id}", get(tasks::get_one).patch(tasks::update))
+        .route("/tasks/{id}/steps", get(tasks::steps))
         .route("/summary", get(agents::summary))
         .route("/activity", get(activity::list))
         .route("/memory", get(memory::list).post(memory::create))
@@ -40,6 +42,8 @@ pub fn router() -> Router<AppState> {
         )
         .route("/marketplace", get(marketplace::list))
         .route("/marketplace/{slug}/install", post(marketplace::install))
+        // Browser worker: claim work, narrate progress, report the outcome.
+        .nest("/worker", worker::router())
         // Live channel; the token is passed as a query parameter because
         // browsers cannot set headers on a WebSocket handshake.
         .route("/ws", get(crate::ws::connect));
