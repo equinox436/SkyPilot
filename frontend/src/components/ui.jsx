@@ -1,3 +1,6 @@
+import { useEffect } from 'react'
+import { X } from 'lucide-react'
+
 export function Breadcrumb({ items }) {
   return (
     <div className="mb-1.5 text-[13px] text-slate-500">
@@ -66,7 +69,7 @@ const badgeTones = {
 export function Badge({ tone = 'idle', children, dot = false }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12.5px] font-medium ${
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[12.5px] font-medium ${
         badgeTones[tone] || badgeTones.idle
       }`}
     >
@@ -95,5 +98,56 @@ export function Spinner({ className = '' }) {
     <span
       className={`inline-block h-4 w-4 animate-spin-slow rounded-full border-2 border-brand-500 border-t-transparent ${className}`}
     />
+  )
+}
+
+/** Centered dialog used by the workflow and integration forms. */
+export function Modal({ title, subtitle, onClose, children, footer }) {
+  useEffect(() => {
+    function onKey(event) {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4"
+      onClick={onClose}
+      role="presentation"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(event) => event.stopPropagation()}
+        className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
+          <div>
+            <h2 className="text-[16px] font-semibold text-slate-900">{title}</h2>
+            {subtitle ? (
+              <p className="mt-1 text-[13px] text-slate-500">{subtitle}</p>
+            ) : null}
+          </div>
+          <button
+            onClick={onClose}
+            aria-label="Close"
+            className="-mr-1.5 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="px-6 py-5">{children}</div>
+
+        {footer ? (
+          <div className="flex justify-end gap-2.5 border-t border-slate-100 px-6 py-4">
+            {footer}
+          </div>
+        ) : null}
+      </div>
+    </div>
   )
 }

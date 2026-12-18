@@ -22,6 +22,10 @@ async fn main() -> anyhow::Result<()> {
     run_migrations(&state.db).await?;
     tracing::info!("database migrations applied");
 
+    // Saved workflows fire from here; their next run lives in the database,
+    // so a restart picks up anything that came due while the API was down.
+    skypilot_backend::scheduler::spawn(state.clone());
+
     let app = build_router(state);
     let addr: SocketAddr = bind_addr.parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;

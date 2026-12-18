@@ -20,6 +20,9 @@ export function AuthProvider({ children }) {
       : 'anonymous',
   )
   const [user, setUser] = useState(null)
+  // Set while the backend is unreachable: the session is kept, not dropped,
+  // and the shell says why instead of showing a login form that cannot work.
+  const [offline, setOffline] = useState(false)
 
   const adopt = useCallback((me) => {
     setUser({ id: me.id, email: me.email })
@@ -30,36 +33,46 @@ export function AuthProvider({ children }) {
   // token and re-reading the account from /users/me.
   useEffect(() => {
     let cancelled = false
-    ;(async () => {
+    let timer
+
+    async function boot() {
       if (!localStorage.getItem('skypilot.refresh_token')) {
         if (!cancelled) setStatus('anonymous')
         return
       }
 
-      // A backend that is restarting is not a dead session: retry a couple of
-      // times, and never throw away the refresh token over a network error.
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        if (attempt) await new Promise((resolve) => setTimeout(resolve, 1500))
-        if (cancelled) return
+      // A backend that is restarting — or unreachable altogether — is not a
+      // dead session: keep the tokens, say so, and keep trying with a capped
+      // backoff. Only an answer from the API can end a session.
+      for (let attempt = 0; ; attempt += 1) {
         try {
           const me = await api('/api/v1/users/me')
-          if (!cancelled) adopt(me)
+          if (!cancelled) {
+            setOffline(false)
+            adopt(me)
+          }
           return
         } catch (err) {
           if (cancelled) return
-          if (err?.offline && attempt < 2) continue
-          if (err?.offline) {
+          if (!err?.offline) {
+            clearSession()
             setStatus('anonymous')
             return
           }
-          clearSession()
-          setStatus('anonymous')
-          return
+          setOffline(true)
+          const delay = Math.min(1500 * 2 ** attempt, 10000)
+          await new Promise((resolve) => {
+            timer = setTimeout(resolve, delay)
+          })
+          if (cancelled) return
         }
       }
-    })()
+    }
+
+    boot()
     return () => {
       cancelled = true
+      clearTimeout(timer)
     }
   }, [adopt])
 
@@ -117,8 +130,8 @@ export function AuthProvider({ children }) {
   }, [])
 
   const value = useMemo(
-    () => ({ status, user, login, register, logout }),
-    [status, user, login, register, logout],
+    () => ({ status, user, offline, login, register, logout }),
+    [status, user, offline, login, register, logout],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

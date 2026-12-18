@@ -20,6 +20,16 @@ async fn test_app() -> axum::Router {
 }
 
 async fn test_app_with(configure: impl FnOnce(&mut Config)) -> axum::Router {
+    app_and_state_with(configure).await.0
+}
+
+/// A few tests need the state itself — the workflow scheduler is driven
+/// through it rather than through HTTP.
+async fn app_and_state() -> (axum::Router, AppState) {
+    app_and_state_with(|_| {}).await
+}
+
+async fn app_and_state_with(configure: impl FnOnce(&mut Config)) -> (axum::Router, AppState) {
     let url = std::env::var("DATABASE_URL").expect("set DATABASE_URL to run integration tests");
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
@@ -38,6 +48,21 @@ async fn test_app_with(configure: impl FnOnce(&mut Config)) -> axum::Router {
     .await
     .expect("clean stale queued tasks");
 
+    // A scheduled workflow left behind by an earlier run would fire on the dev
+    // server hours later and queue tasks for accounts that only ever existed
+    // inside a test. Test accounts are always `<prefix>-<32 hex>@example.com`,
+    // so this never touches a workflow somebody actually owns; the age guard
+    // keeps it from deleting work a concurrently running test just created.
+    sqlx::query(
+        "DELETE FROM workflows w USING users u \
+ WHERE w.user_id = u.id \
+           AND w.created_at < now() - interval '1 hour' \
+           AND u.email ~ '(?i)^[a-z0-9-]+-[0-9a-f]{32}@example\\.com$'",
+    )
+    .execute(&pool)
+    .await
+    .expect("clean stale test workflows");
+
     let mut config = Config {
         database_url: url,
         jwt_secret: "integration-test-secret-that-is-32-chars".into(),
@@ -49,7 +74,8 @@ async fn test_app_with(configure: impl FnOnce(&mut Config)) -> axum::Router {
         refresh_grace_secs: 0,
     };
     configure(&mut config);
-    build_router(AppState::from_pool(pool, config))
+    let state = AppState::from_pool(pool, config);
+    (build_router(state.clone()), state)
 }
 
 fn unique_email(prefix: &str) -> String {
@@ -63,7 +89,12 @@ async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, Value) {
     let value = if bytes.is_empty() {
         Value::Null
     } else {
-        serde_json::from_slice(&bytes).expect("response is valid JSON")
+        serde_json::from_slice(&bytes).unwrap_or_else(|err| {
+            panic!(
+                "response is valid JSON ({status}): {err} body: {:?}",
+                String::from_utf8_lossy(&bytes)
+            )
+        })
     };
     (status, value)
 }
@@ -1092,6 +1123,536 @@ async fn task_status_can_be_advanced_and_broadcast() {
         actions.contains(&"Task moved to completed"),
         "audit trail records transitions: {actions:?}"
     );
+}
+
+// ------------------------------------------------------- integrations ----
+
+#[tokio::test]
+async fn integrations_show_the_catalog_and_who_is_connected() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "integ").await;
+
+    let (status, list) = authed(&app, &token, "GET", "/api/v1/integrations", None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let items = list.as_array().unwrap();
+    assert_eq!(items.len(), 6, "the seeded catalog is complete");
+    assert_eq!(items[0]["id"], "github", "the catalog keeps its order");
+    assert!(
+        items.iter().all(|i| i["connected"] == false),
+        "a fresh account has connected nothing: {list}"
+    );
+
+    // Connecting records the account label the card shows.
+    let (status, item) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/integrations/github/connect",
+        Some(json!({ "account": " sid-dev " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{item}");
+    assert_eq!(item["connected"], true);
+    assert_eq!(item["account"], "sid-dev", "the label is trimmed");
+
+    let (_, list) = authed(&app, &token, "GET", "/api/v1/integrations", None).await;
+    let github = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == "github")
+        .unwrap();
+    assert_eq!(github["connected"], true);
+    assert_eq!(github["account"], "sid-dev");
+
+    // Connecting twice is a conflict, not a silent overwrite.
+    let (status, err) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/integrations/github/connect",
+        Some(json!({ "account": "someone-else" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+
+    // Disconnecting clears it.
+    let (status, _) = authed(&app, &token, "DELETE", "/api/v1/integrations/github", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (_, list) = authed(&app, &token, "GET", "/api/v1/integrations", None).await;
+    let github = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == "github")
+        .unwrap();
+    assert_eq!(github["connected"], false);
+    assert!(github["account"].is_null());
+
+    // Disconnecting again has nothing to remove.
+    let (status, _) = authed(&app, &token, "DELETE", "/api/v1/integrations/github", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Both changes are audited. A `result` outside approved|denied|recorded
+    // would be dropped by the activity table's CHECK constraint, so this is
+    // the regression test for "the trail went quiet".
+    let (_, trail) = authed(&app, &token, "GET", "/api/v1/activity", None).await;
+    let actions: Vec<&str> = trail
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["action"].as_str().unwrap_or(""))
+        .collect();
+    assert!(actions.contains(&"Connected integration"), "{trail}");
+    assert!(actions.contains(&"Disconnected integration"), "{trail}");
+}
+
+#[tokio::test]
+async fn integrations_are_per_account() {
+    let app = test_app().await;
+    let (_, alice) = signed_in(&app, "integ-a").await;
+    let (_, bob) = signed_in(&app, "integ-b").await;
+
+    let (status, _) = authed(
+        &app,
+        &alice,
+        "POST",
+        "/api/v1/integrations/slack/connect",
+        Some(json!({ "account": "team-alice" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (_, list) = authed(&app, &bob, "GET", "/api/v1/integrations", None).await;
+    let slack = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == "slack")
+        .unwrap();
+    assert_eq!(
+        slack["connected"], false,
+        "another account's connection is invisible"
+    );
+
+    // Bob cannot disconnect what Alice connected.
+    let (status, _) = authed(&app, &bob, "DELETE", "/api/v1/integrations/slack", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = authed(&app, &alice, "DELETE", "/api/v1/integrations/slack", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "but the owner can");
+}
+
+#[tokio::test]
+async fn integration_validation_rejects_bad_input() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "integ-bad").await;
+
+    // An account label that is only whitespace.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/integrations/gmail/connect",
+        Some(json!({ "account": "   " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // A service that is not in the catalog.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/integrations/telegraph/connect",
+        Some(json!({ "account": "sid" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = authed(
+        &app,
+        &token,
+        "DELETE",
+        "/api/v1/integrations/telegraph",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+// ---------------------------------------------------------- workflows ----
+
+#[tokio::test]
+async fn workflows_can_be_saved_run_and_deleted() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "wf-run").await;
+
+    // An agent to attach, so the card can name it.
+    let (_, agent) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/agents",
+        Some(json!({
+            "name": "Research Agent",
+            "role": "Research",
+            "tools": ["web_browsing"],
+        })),
+    )
+    .await;
+    let agent_id = agent["id"].as_str().unwrap().to_string();
+
+    let (status, wf) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/workflows",
+        Some(json!({
+            "name": "Weekly competitive scan",
+            "prompt": "Scan competitor pricing and summarise the changes",
+            "agent_id": agent_id,
+            "schedule": "Every Monday, 08:00",
+            "steps": ["Open the pricing pages", "Compare with last week", "Write the summary"],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{wf}");
+    assert_eq!(wf["name"], "Weekly competitive scan");
+    assert_eq!(wf["agent"], "Research Agent");
+    assert_eq!(wf["steps"].as_array().unwrap().len(), 3);
+    assert!(wf["last_run_at"].is_null(), "it has never run");
+    assert!(
+        wf["next_run_at"].is_string(),
+        "a schedule computes the next run: {wf}"
+    );
+
+    // A manual workflow has nothing to compute, but still holds a plan.
+    let (status, manual) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/workflows",
+        Some(json!({
+            "name": "Release notes from commits",
+            "prompt": "Turn the merged commits into release notes",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{manual}");
+    assert_eq!(manual["schedule"], "Manual only");
+    assert!(manual["next_run_at"].is_null());
+    assert_eq!(
+        manual["steps"].as_array().unwrap().len(),
+        1,
+        "a saved plan always has at least one step"
+    );
+
+    // Both are listed for their owner.
+    let (_, list) = authed(&app, &token, "GET", "/api/v1/workflows", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+
+    // Running queues a real task carrying the saved instruction and agent.
+    let (status, task) = authed(
+        &app,
+        &token,
+        "POST",
+        &format!("/api/v1/workflows/{}/run", wf["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{task}");
+    assert_eq!(task["status"], "queued");
+    assert_eq!(
+        task["prompt"],
+        "Scan competitor pricing and summarise the changes"
+    );
+    assert_eq!(task["agent"], "Research Agent");
+
+    // The task lands in the task list, and the workflow remembers the run.
+    let (_, tasks) = authed(&app, &token, "GET", "/api/v1/tasks", None).await;
+    assert!(tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["id"] == task["id"]));
+
+    let (_, list) = authed(&app, &token, "GET", "/api/v1/workflows", None).await;
+    let ran = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == wf["id"])
+        .unwrap();
+    assert!(
+        ran["last_run_at"].is_string(),
+        "running stamps the last run"
+    );
+
+    // Deleting removes it for good.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "DELETE",
+        &format!("/api/v1/workflows/{}", wf["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, _) = authed(
+        &app,
+        &token,
+        "GET",
+        &format!("/api/v1/workflows/{}", wf["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (_, list) = authed(&app, &token, "GET", "/api/v1/workflows", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+
+    // The task it queued belongs to a throwaway account: take it out of the
+    // queue so a real worker never claims work that only a test invented.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "PATCH",
+        &format!("/api/v1/tasks/{}", task["id"].as_str().unwrap()),
+        Some(json!({ "status": "completed" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the queue is left clean");
+}
+
+#[tokio::test]
+async fn workflows_stay_with_their_owner() {
+    let app = test_app().await;
+    let (_, owner) = signed_in(&app, "wf-owner").await;
+    let (_, stranger) = signed_in(&app, "wf-stranger").await;
+
+    let (status, wf) = authed(
+        &app,
+        &owner,
+        "POST",
+        "/api/v1/workflows",
+        Some(json!({ "name": "Private plan", "prompt": "Do the private thing" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, _) = authed(
+        &app,
+        &stranger,
+        "GET",
+        &format!("/api/v1/workflows/{}", wf["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (_, list) = authed(&app, &stranger, "GET", "/api/v1/workflows", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 0);
+
+    let (status, _) = authed(
+        &app,
+        &stranger,
+        "POST",
+        &format!("/api/v1/workflows/{}/run", wf["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = authed(
+        &app,
+        &stranger,
+        "DELETE",
+        &format!("/api/v1/workflows/{}", wf["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The owner still has it.
+    let (status, _) = authed(
+        &app,
+        &owner,
+        "GET",
+        &format!("/api/v1/workflows/{}", wf["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn workflow_validation_rejects_bad_input() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "wf-bad").await;
+
+    // A name that is only whitespace.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/workflows",
+        Some(json!({ "name": "   ", "prompt": "do something" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // A schedule the backend cannot fire.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/workflows",
+        Some(json!({
+            "name": "Moon phase report",
+            "prompt": "do something",
+            "schedule": "Every full moon",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // More steps than a card can show.
+    let steps: Vec<String> = (0..21).map(|i| format!("step {i}")).collect();
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/workflows",
+        Some(json!({ "name": "x", "prompt": "do something", "steps": steps })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Somebody else's agent cannot be attached to it.
+    let (_, other) = signed_in(&app, "wf-other").await;
+    let (_, agent) = authed(
+        &app,
+        &other,
+        "POST",
+        "/api/v1/agents",
+        Some(json!({ "name": "Foreign", "role": "Research" })),
+    )
+    .await;
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/workflows",
+        Some(json!({ "name": "x", "prompt": "do something", "agent_id": agent["id"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // An unknown workflow is a 404, not a 500.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "GET",
+        &format!("/api/v1/workflows/{}", Uuid::new_v4()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_scheduler_queues_a_task_only_once_per_due_run() {
+    let (app, state) = app_and_state().await;
+    let (_, token) = signed_in(&app, "sched").await;
+
+    let (status, wf) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/workflows",
+        Some(json!({
+            "name": "Nightly scan",
+            "prompt": "Scan the news",
+            "schedule": "Every 6 hours",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // Make it due right now, as if the scheduled moment had passed.
+    let url = std::env::var("DATABASE_URL").unwrap();
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await
+        .unwrap();
+    let id: Uuid = wf["id"].as_str().unwrap().parse().unwrap();
+    sqlx::query("UPDATE workflows SET next_run_at = now() - interval '1 minute' WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    skypilot_backend::scheduler::tick(&state)
+        .await
+        .expect("tick succeeds");
+
+    // A queued task now carries the workflow's instruction.
+    let (_, tasks) = authed(&app, &token, "GET", "/api/v1/tasks", None).await;
+    let queued: Vec<&Value> = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["prompt"] == "Scan the news")
+        .collect();
+    assert_eq!(queued.len(), 1, "exactly one task per due run");
+    assert_eq!(queued[0]["status"], "queued");
+
+    // The schedule moved forward instead of firing again on the next tick.
+    let (_, list) = authed(&app, &token, "GET", "/api/v1/workflows", None).await;
+    let after = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == wf["id"])
+        .unwrap();
+    assert!(after["last_run_at"].is_string(), "the run was recorded");
+    let next: chrono::DateTime<chrono::Utc> = after["next_run_at"]
+        .as_str()
+        .expect("next run scheduled")
+        .parse()
+        .unwrap();
+    assert!(next > chrono::Utc::now(), "the next run is in the future");
+
+    skypilot_backend::scheduler::tick(&state)
+        .await
+        .expect("tick succeeds");
+    let (_, tasks) = authed(&app, &token, "GET", "/api/v1/tasks", None).await;
+    let queued: Vec<&Value> = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["prompt"] == "Scan the news")
+        .collect();
+    assert_eq!(queued.len(), 1, "a tick that is not due queues nothing");
+
+    // Leave nothing behind for a running dev server to find: this schedule
+    // would otherwise fire six hours from now, and this queued task would be
+    // claimed by whoever is running a worker.
+    sqlx::query("DELETE FROM workflows WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("drop the test workflow");
+    let task_id: Uuid = queued[0]["id"].as_str().unwrap().parse().unwrap();
+    sqlx::query("DELETE FROM tasks WHERE id = $1")
+        .bind(task_id)
+        .execute(&pool)
+        .await
+        .expect("drop the test task");
 }
 
 // ---------------------------------------------------------------- worker ----

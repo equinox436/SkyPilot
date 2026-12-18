@@ -10,8 +10,8 @@ week 14, Release 1.0 at the end of week 20.
 ## Repository layout
 
 ```
-backend/      Rust + Axum API, PostgreSQL (SQLx), JWT auth        [Phase 1-2, 5-6 done]
-frontend/     React + Vite + Tailwind dashboard, wired to API    [Phase 3-6 done]
+backend/      Rust + Axum API, PostgreSQL (SQLx), JWT auth        [Phase 1-2, 5-6, 9 done]
+frontend/     React + Vite + Tailwind dashboard, wired to API    [Phase 3-6, 9 done]
 worker/       Node.js + Playwright browser agent                 [Phase 7 core done]
 desktop/      Tauri desktop app                                  [Phase 8, planned]
 ```
@@ -23,9 +23,13 @@ documents, and see live counts, lists and an audit trail served by the API.
 Task status changes, new audit rows and CRUD actions are pushed to open
 dashboards over a WebSocket, so progress appears without a page reload. The
 Playwright worker claims queued tasks, browses the real web in headless Chrome
-and narrates every step into the task detail screen as it works. Still
-UI-only mock data: workflows, integrations, and the desktop control panels
-(those need the Tauri app).
+and narrates every step into the task detail screen as it works. Workflows are
+real as well: save a task as a named plan (its recorded steps come along),
+re-run it with one click, delete it, and let the backend scheduler queue it
+again on its schedule — manual, Mondays 08:00, weekdays 09:30 or every six
+hours. Integrations serve the service catalog with each account's own
+connections. Still UI-only mock data: the desktop control panels (those need
+the Tauri app), the dashboard timeline and the sample plan on task detail.
 
 ## Quick start (local)
 
@@ -68,6 +72,14 @@ cd worker && npm install && npm start     # add -- --once to stop after one task
 | GET | `/api/v1/tasks/{id}/steps` | Bearer | The worker's narrated progress for one task, oldest first |
 | GET | `/api/v1/marketplace` | Bearer | Agent templates with this account's install state |
 | POST | `/api/v1/marketplace/{slug}/install` | Bearer | Clone a template into My Agents (once per user) |
+| GET | `/api/v1/workflows` | Bearer | Saved plans with agent, steps, schedule and last run |
+| POST | `/api/v1/workflows` | Bearer | Save a task as a workflow (name, prompt, schedule, steps) |
+| GET | `/api/v1/workflows/{id}` | Bearer | One workflow; 404 if it belongs to someone else |
+| POST | `/api/v1/workflows/{id}/run` | Bearer | Queue the saved instruction as a task and stamp the last run |
+| DELETE | `/api/v1/workflows/{id}` | Bearer | Delete a saved plan |
+| GET | `/api/v1/integrations` | Bearer | Service catalog with this account's connections |
+| POST | `/api/v1/integrations/{id}/connect` | Bearer | Connect an account label (409 when already connected) |
+| DELETE | `/api/v1/integrations/{id}` | Bearer | Disconnect; 404 when it was never connected |
 | GET | `/api/v1/activity` | Bearer | Append-only audit trail, newest first (read-only) |
 | GET | `/api/v1/memory` | Bearer | Memory notes across agents |
 | POST | `/api/v1/memory` | Bearer | Store a memory note |
@@ -83,14 +95,27 @@ cd worker && npm install && npm start     # add -- --once to stop after one task
 | GET | `/api/v1/worker/status` | Bearer | Whether a worker has checked in recently (sidebar) |
 
 Events are fan-out per account: `hello` on connect, then `task.created`,
-`task.updated`, `agent.*`, `memory.*`, `document.*`, `marketplace.installed`
-and `activity.created` as they happen. Invalid or missing tokens are rejected
+`task.updated`, `agent.*`, `memory.*`, `document.*`, `marketplace.installed`,
+`workflow.created`, `workflow.updated`, `workflow.deleted`,
+`integration.connected`, `integration.disconnected` and `activity.created` as
+they happen. Invalid or missing tokens are rejected
 with a plain `401` before the upgrade. The dashboard opens one shared socket
 (reconnects with backoff) and refetches whatever is on screen.
 
 Security rules implemented so far: Argon2 password hashing, short-lived access
 tokens, refresh-token rotation with only the SHA-256 hash stored, login rate
 limiting, uniform "invalid email or password" errors (no account enumeration).
+
+## Workflow scheduler
+
+`workflows.next_run_at` holds the moment a scheduled workflow is next due. A
+background tick in the API (every 30 s) claims due rows with
+`FOR UPDATE SKIP LOCKED`, queues one task per workflow and moves the schedule
+forward in the same transaction, so restarting the backend neither loses a run
+nor fires one twice. The four schedules are computed in local time from a fixed
+list — there is no cron parser: `Manual only`, `Every Monday, 08:00`,
+`Weekdays, 09:30`, `Every 6 hours`. Workflows you save manually simply leave
+`next_run_at` NULL.
 
 ## Browser worker
 

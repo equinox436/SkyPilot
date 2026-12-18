@@ -38,6 +38,28 @@ export const fetchMarketplace = () => api('/api/v1/marketplace')
 export const installTemplate = (slug) =>
   apiPost(`/api/v1/marketplace/${slug}/install`, {})
 
+/** Saved workflows: re-runnable plans, optionally on a schedule. */
+export const fetchWorkflows = () => api('/api/v1/workflows')
+
+export const createWorkflow = (workflow) =>
+  apiPost('/api/v1/workflows', workflow)
+
+/** Queues the workflow's saved instruction as a task and returns it. */
+export const runWorkflow = (id) => apiPost(`/api/v1/workflows/${id}/run`, {})
+
+export const deleteWorkflow = (id) =>
+  api(`/api/v1/workflows/${id}`, { method: 'DELETE' })
+
+/** Catalog of connectable services with this account's connection state. */
+export const fetchIntegrations = () => api('/api/v1/integrations')
+
+/** Connects `account` (a handle or address, never a credential). */
+export const connectIntegration = (id, account) =>
+  apiPost(`/api/v1/integrations/${id}/connect`, { account })
+
+export const disconnectIntegration = (id) =>
+  api(`/api/v1/integrations/${id}`, { method: 'DELETE' })
+
 /** Append-only audit trail. Read-only from the client, by design. */
 export const fetchActivity = () => api('/api/v1/activity')
 
@@ -83,6 +105,22 @@ export function formatWhen(iso) {
   yesterday.setDate(today.getDate() - 1)
   if (sameDay(d, yesterday)) return `Yesterday, ${time}`
   return `${d.toLocaleDateString(undefined, { weekday: 'short' })}, ${time}`
+}
+
+/**
+ * "just now" / "25m ago" / "3d ago" for "Last run …" labels. Compact on
+ * purpose: the schedule and the last run share one line on the card.
+ */
+export function timeAgo(iso) {
+  if (!iso) return 'never'
+  const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000)
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.round(hours / 24)
+  if (days < 31) return `${days}d ago`
+  return `on ${new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
 }
 
 /** Tool ids used by the API; labels are what the UI shows. */

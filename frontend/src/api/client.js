@@ -84,7 +84,12 @@ async function refreshSession() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken }),
       })
-      if (!res.ok) return 'denied'
+      if (!res.ok) {
+        // Only an explicit rejection ends the session. A 5xx — or the dev
+        // proxy answering while the API is down — is an outage to retry,
+        // never a sign-out.
+        return res.status === 401 || res.status === 403 ? 'denied' : 'offline'
+      }
       saveSession(await res.json())
       return 'ok'
     } catch {
@@ -163,9 +168,17 @@ export async function api(path, { method = 'GET', body, auth = true } = {}) {
   }
 
   if (!res.ok) {
-    const message = payload?.error || `Request failed (${res.status})`
+    // A server error is an outage, not an application error: mark it offline
+    // so a reload during downtime keeps the session instead of signing out.
+    const outage = res.status >= 500
+    const message =
+      payload?.error ||
+      (outage
+        ? 'Cannot reach the SkyPilot backend. Is it running on :8080?'
+        : `Request failed (${res.status})`)
     const error = new Error(message)
     error.status = res.status
+    if (outage) error.offline = true
     throw error
   }
   return payload

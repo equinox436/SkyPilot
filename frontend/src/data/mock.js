@@ -1,4 +1,6 @@
-// Mock data for the SkyPilot UI. Replaced by API calls in Phases 3-6 of the plan.
+// Mock data for the screens that have no API behind them yet: the dashboard
+// timeline, the sample plan on task detail, and the desktop/browser control
+// demos. Agents, tasks, workflows, integrations and the rest read the API.
 
 export const agents = [
   { id: 'pm', name: 'Project Manager Agent', role: 'Manager', status: 'working' },
@@ -247,22 +249,6 @@ export const taskList = [
     steps: '2 of 5',
     created: 'Mon, 08:30',
   },
-]
-
-export const workflows = [
-  { id: 1, name: 'Weekly competitive scan', steps: 6, agent: 'Research Agent', lastRun: '3 days ago', schedule: 'Every Monday, 08:00' },
-  { id: 2, name: 'Inbox triage and summary', steps: 5, agent: 'Email Agent', lastRun: 'Yesterday, 09:45', schedule: 'Weekdays, 09:30' },
-  { id: 3, name: 'Price drop monitor', steps: 9, agent: 'Browser Agent', lastRun: 'Today, 11:42', schedule: 'Every 6 hours' },
-  { id: 4, name: 'Release notes from commits', steps: 4, agent: 'Document Agent', lastRun: 'Yesterday, 10:11', schedule: 'Manual only' },
-]
-
-export const integrations = [
-  { id: 'github', name: 'GitHub', desc: 'Read repositories and pull requests.', connected: true, account: 'sid-dev' },
-  { id: 'gdrive', name: 'Google Drive', desc: 'Save generated documents to a chosen folder.', connected: true, account: 'sid@example.com' },
-  { id: 'gmail', name: 'Gmail', desc: 'Draft replies for your review. Nothing is sent without approval.', connected: false, account: null },
-  { id: 'slack', name: 'Slack', desc: 'Post task results to a channel.', connected: false, account: null },
-  { id: 'notion', name: 'Notion', desc: 'Write reports into a database.', connected: false, account: null },
-  { id: 'calendar', name: 'Calendar', desc: 'Read events and prepare agendas.', connected: false, account: null },
 ]
 
 export const desktopFolders = [

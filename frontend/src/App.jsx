@@ -20,9 +20,16 @@ import Register from './pages/Register.jsx'
 import Placeholder from './pages/Placeholder.jsx'
 
 function Loading() {
+  const { offline } = useAuth()
   return (
-    <div className="flex h-full items-center justify-center bg-slate-50">
+    <div className="flex h-full flex-col items-center justify-center gap-3.5 bg-slate-50">
       <span className="h-7 w-7 animate-spin rounded-full border-2 border-brand-500 border-t-transparent" />
+      {offline ? (
+        <p className="text-[14px] text-slate-500">
+          Can&apos;t reach the SkyPilot backend — keeping your session and
+          retrying…
+        </p>
+      ) : null}
     </div>
   )
 }
