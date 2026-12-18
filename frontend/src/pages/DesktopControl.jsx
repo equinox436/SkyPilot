@@ -1,10 +1,312 @@
-import { useState } from 'react'
-import { FolderPlus, Folder, ShieldCheck, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import {
+  FolderPlus,
+  Folder,
+  Keyboard,
+  Monitor,
+  MousePointerClick,
+  ShieldCheck,
+  Type as TypeIcon,
+  X,
+} from 'lucide-react'
 import { PageHeader, Card, Badge } from '../components/ui.jsx'
-import { desktopFolders, desktopActions } from '../data/mock.js'
+import { desktopFolders } from '../data/mock.js'
+import { desktop } from '../api/desktop.js'
+import { api } from '../api/client.js'
+import { timeAgo } from '../api/data.js'
+
+/** Keys the panel can press; the Rust side maps these names to real keys. */
+const KEYS = [
+  ['Enter', 'Enter'],
+  ['Tab', 'Tab'],
+  ['Escape', 'Escape'],
+  ['Backspace', 'Backspace'],
+  ['Delete', 'Delete'],
+  ['Space', 'Space'],
+  ['ArrowUp', 'Arrow up'],
+  ['ArrowDown', 'Arrow down'],
+  ['ArrowLeft', 'Arrow left'],
+  ['ArrowRight', 'Arrow right'],
+]
+
+const numberField =
+  'w-20 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[13.5px] text-slate-800 focus:border-brand-500 focus:outline-none'
+const controlButton =
+  'rounded-lg border border-slate-200 bg-white px-3 py-2 text-[13.5px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60'
+
+function LiveScreen({ onLog }) {
+  const available = desktop.available()
+  const [frame, setFrame] = useState(null)
+  const [live, setLive] = useState(false)
+  const [armed, setArmed] = useState(false)
+  const [hint, setHint] = useState(null)
+  const [error, setError] = useState(null)
+  const [x, setX] = useState('480')
+  const [y, setY] = useState('320')
+  const [scroll, setScroll] = useState('120')
+  const [text, setText] = useState('')
+  const [key, setKey] = useState('Enter')
+
+  async function capture() {
+    try {
+      setFrame(await desktop.captureScreen())
+      setError(null)
+    } catch (err) {
+      setError(err?.message || String(err))
+    }
+  }
+
+  // First frame as soon as the screen opens; live mode keeps it fresh.
+  useEffect(() => {
+    if (available) capture()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (!live || !available) return undefined
+    const timer = setInterval(capture, 2500)
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, available])
+
+  /**
+   * Runs one control action. Nothing reaches the machine while control is
+   * off: the attempt is logged as denied, which is what the safety rule on
+   * this screen promises.
+   */
+  async function control(label, run) {
+    if (!armed) {
+      setHint('Control is off — turn it on to let actions through.')
+      onLog(label, false)
+      return
+    }
+    try {
+      await run()
+      setHint(null)
+      onLog(label, true)
+      capture()
+    } catch (err) {
+      const message = err?.message || String(err)
+      setHint(message)
+      onLog(`${label} — ${message}`, false)
+    }
+  }
+
+  if (!available) {
+    return (
+      <Card className="px-6 py-5">
+        <div className="flex items-start gap-3.5">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+            <Monitor size={18} />
+          </span>
+          <div>
+            <h2 className="text-[15.5px] font-semibold text-slate-900">
+              Live screen and controls
+            </h2>
+            <p className="mt-1.5 max-w-xl text-[13.5px] leading-relaxed text-slate-500">
+              Screen, mouse and keyboard control run inside the SkyPilot
+              desktop app — a browser tab cannot reach your machine. Open the
+              desktop app to see your screen here and drive it.
+            </p>
+          </div>
+        </div>
+      </Card>
+    )
+  }
+
+  return (
+    <Card className="px-6 py-5">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 text-[15.5px] font-semibold text-slate-900">
+          <Monitor size={17} className="text-brand-600" />
+          Live screen
+        </div>
+        <div className="flex items-center gap-2">
+          <button onClick={capture} className={controlButton}>
+            Capture
+          </button>
+          <button
+            onClick={() => setLive((on) => !on)}
+            className={`${controlButton} ${
+              live ? 'border-brand-200 bg-brand-50 text-brand-700' : ''
+            }`}
+          >
+            {live ? 'Live · on' : 'Live · off'}
+          </button>
+        </div>
+      </div>
+
+      {frame ? (
+        <img
+          src={`data:image/png;base64,${frame.png}`}
+          alt="Live view of your screen"
+          className="w-full rounded-lg border border-slate-200 bg-slate-900"
+        />
+      ) : (
+        <div className="flex h-44 items-center justify-center rounded-lg border border-dashed border-slate-200 px-6 text-center text-[13.5px] text-slate-500">
+          {error || 'Capturing your screen…'}
+        </div>
+      )}
+
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-slate-500">
+        <span>
+          {frame
+            ? `${frame.width} × ${frame.height} · captured ${timeAgo(frame.captured_at)}`
+            : 'No frame yet'}
+        </span>
+        <span>Coordinates are pixels on that screen, origin top-left.</span>
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+        <div className="text-[13.5px] text-slate-600">
+          <span className="font-medium text-slate-800">Mouse and keyboard</span>{' '}
+          — off means nothing here can touch your machine.
+        </div>
+        <button
+          onClick={() => {
+            setArmed((on) => !on)
+            setHint(null)
+          }}
+          role="switch"
+          aria-checked={armed}
+          className={`flex items-center gap-2 rounded-lg border px-3.5 py-2 text-[13px] font-medium ${
+            armed
+              ? 'border-success/40 bg-success/10 text-success'
+              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${armed ? 'bg-success' : 'bg-slate-300'}`}
+          />
+          {armed ? 'Control armed' : 'Control off'}
+        </button>
+      </div>
+
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 px-3.5 py-3">
+          <MousePointerClick size={15} className="text-slate-400" />
+          <label className="text-[13px] text-slate-500" htmlFor="dc-x">
+            X
+          </label>
+          <input
+            id="dc-x"
+            value={x}
+            onChange={(e) => setX(e.target.value)}
+            inputMode="numeric"
+            className={numberField}
+          />
+          <label className="text-[13px] text-slate-500" htmlFor="dc-y">
+            Y
+          </label>
+          <input
+            id="dc-y"
+            value={y}
+            onChange={(e) => setY(e.target.value)}
+            inputMode="numeric"
+            className={numberField}
+          />
+          <button
+            onClick={() =>
+              control(`Moved pointer to (${x}, ${y})`, () =>
+                desktop.mouseMove(Number(x) || 0, Number(y) || 0),
+              )
+            }
+            className={controlButton}
+          >
+            Move
+          </button>
+          <button
+            onClick={() =>
+              control(`Clicked left at (${x}, ${y})`, async () => {
+                await desktop.mouseMove(Number(x) || 0, Number(y) || 0)
+                await desktop.mouseClick('left')
+              })
+            }
+            className={controlButton}
+          >
+            Click
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 px-3.5 py-3">
+          <span className="text-[13px] text-slate-500">Scroll</span>
+          <input
+            value={scroll}
+            onChange={(e) => setScroll(e.target.value)}
+            inputMode="numeric"
+            aria-label="Scroll amount"
+            className={numberField}
+          />
+          <button
+            onClick={() =>
+              control(`Scrolled ${scroll} notches`, () =>
+                desktop.mouseScroll(Number(scroll) || 0),
+              )
+            }
+            className={controlButton}
+          >
+            Scroll
+          </button>
+          <span className="text-[12.5px] text-slate-400">down is positive</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 px-3.5 py-3">
+          <TypeIcon size={15} className="text-slate-400" />
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Text to type at the cursor"
+            aria-label="Text to type"
+            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[13.5px] text-slate-800 focus:border-brand-500 focus:outline-none"
+          />
+          <button
+            disabled={!text}
+            onClick={() =>
+              control(`Typed ${text.length} characters`, () =>
+                desktop.typeText(text),
+              )
+            }
+            className={controlButton}
+          >
+            Type
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 px-3.5 py-3">
+          <Keyboard size={15} className="text-slate-400" />
+          <select
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            aria-label="Key to press"
+            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[13.5px] text-slate-800 focus:border-brand-500 focus:outline-none"
+          >
+            {KEYS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={() => control(`Pressed ${key}`, () => desktop.keyPress(key))}
+            className={controlButton}
+          >
+            Press
+          </button>
+        </div>
+      </div>
+
+      {hint ? (
+        <p className="mt-3 rounded-lg bg-amber-50 px-3.5 py-2.5 text-[13px] text-amber-800">
+          {hint}
+        </p>
+      ) : null}
+    </Card>
+  )
+}
 
 export default function DesktopControl() {
   const [folders, setFolders] = useState(desktopFolders)
+  const [actions, setActions] = useState([])
 
   function addFolder() {
     setFolders((list) => [
@@ -15,6 +317,31 @@ export default function DesktopControl() {
         added: 'Added just now',
       },
     ])
+  }
+
+  /** One row on this screen, plus the row the Activity History screen shows. */
+  function logAction(target, approved) {
+    setActions((list) =>
+      [
+        {
+          id: `${Date.now()}-${list.length}`,
+          target,
+          approved,
+          at: new Date().toISOString(),
+        },
+        ...list,
+      ].slice(0, 12),
+    )
+    api('/api/v1/activity', {
+      method: 'POST',
+      body: {
+        action: 'Desktop control',
+        target,
+        result: approved ? 'approved' : 'denied',
+      },
+    }).catch(() => {
+      // The local log already has it; a failed audit write must not block control.
+    })
   }
 
   return (
@@ -36,6 +363,8 @@ export default function DesktopControl() {
 
       <div className="grid grid-cols-[minmax(0,1fr)_340px] items-start gap-6">
         <div className="space-y-6">
+          <LiveScreen onLog={logAction} />
+
           <Card className="px-6 py-5">
             <h2 className="mb-4 text-[15.5px] font-semibold text-slate-900">
               Approved folders
@@ -88,19 +417,31 @@ export default function DesktopControl() {
             <h2 className="mb-4 text-[15.5px] font-semibold text-slate-900">
               Recent desktop actions
             </h2>
-            <ul className="space-y-3.5">
-              {desktopActions.map((action) => (
-                <li key={action.id} className="flex items-center gap-4">
-                  <Badge tone={action.status}>
-                    {action.status === 'approved' ? 'Approved' : 'Denied'}
-                  </Badge>
-                  <span className="flex-1 text-[14px] text-slate-700">
-                    {action.text}
-                  </span>
-                  <span className="text-[13px] text-slate-500">{action.time}</span>
-                </li>
-              ))}
-            </ul>
+            {actions.length === 0 ? (
+              <p className="text-[13.5px] text-slate-500">
+                Nothing yet — every move, click, keystroke and typed line you
+                allow shows up here.
+              </p>
+            ) : (
+              <ul className="space-y-3.5">
+                {actions.map((action) => (
+                  <li
+                    key={action.id}
+                    className="flex items-center gap-4"
+                  >
+                    <Badge tone={action.approved ? 'approved' : 'denied'}>
+                      {action.approved ? 'Approved' : 'Denied'}
+                    </Badge>
+                    <span className="min-w-0 flex-1 truncate text-[14px] text-slate-700">
+                      {action.target}
+                    </span>
+                    <span className="shrink-0 text-[13px] text-slate-500">
+                      {timeAgo(action.at)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Card>
         </div>
 
@@ -121,9 +462,9 @@ export default function DesktopControl() {
               <span className="font-semibold text-slate-900">{folders.length}</span>
             </div>
             <div className="mt-2.5 flex justify-between">
-              <span className="text-slate-500">Actions today</span>
+              <span className="text-slate-500">Actions this session</span>
               <span className="font-semibold text-slate-900">
-                {desktopActions.length}
+                {actions.length}
               </span>
             </div>
           </div>

@@ -6,7 +6,32 @@
 //  - keep the refresh token in localStorage so a reload stays signed in
 //  - turn non-2xx responses into thrown Error objects with the API message
 
-const BASE = import.meta.env.VITE_API_URL || ''
+/**
+ * True inside the Tauri desktop shell, which loads this dashboard from its
+ * own origin (tauri://localhost or http://tauri.localhost).
+ */
+export function isDesktop() {
+  return Boolean(window.__TAURI_INTERNALS__?.invoke || window.__TAURI__?.core?.invoke)
+}
+
+/**
+ * Where the API lives. Same origin on the web (Vite proxies /api in dev), the
+ * local API process in the desktop shell, VITE_API_URL when it is set.
+ */
+export function apiBase() {
+  if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL
+  if (isDesktop()) return localStorage.getItem('skypilot.api_url') || 'http://127.0.0.1:8080'
+  return ''
+}
+
+/** WebSocket URL for the live channel, following the same base as apiBase. */
+export function wsUrl(token) {
+  const suffix = `/api/v1/ws?token=${encodeURIComponent(token)}`
+  const base = apiBase()
+  if (base) return `${base.replace(/^http/, 'ws')}${suffix}`
+  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
+  return `${proto}://${window.location.host}${suffix}`
+}
 
 const ACCESS_KEY = 'skypilot.access_token'
 const REFRESH_KEY = 'skypilot.refresh_token'
@@ -79,7 +104,7 @@ async function refreshSession() {
 
   refreshing = (async () => {
     try {
-      const res = await fetch(`${BASE}/api/v1/auth/refresh`, {
+      const res = await fetch(`${apiBase()}/api/v1/auth/refresh`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken }),
@@ -122,7 +147,7 @@ export async function api(path, { method = 'GET', body, auth = true } = {}) {
 
   let res
   try {
-    res = await fetch(BASE + path, {
+    res = await fetch(apiBase() + path, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -143,7 +168,7 @@ export async function api(path, { method = 'GET', body, auth = true } = {}) {
       throw error
     }
     if (outcome === 'ok') {
-      res = await fetch(BASE + path, {
+      res = await fetch(apiBase() + path, {
         method,
         headers: {
           ...headers,

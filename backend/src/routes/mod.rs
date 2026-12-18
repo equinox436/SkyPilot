@@ -34,7 +34,7 @@ pub fn router() -> Router<AppState> {
         .route("/tasks/{id}", get(tasks::get_one).patch(tasks::update))
         .route("/tasks/{id}/steps", get(tasks::steps))
         .route("/summary", get(agents::summary))
-        .route("/activity", get(activity::list))
+        .route("/activity", get(activity::list).post(activity::create))
         .route("/memory", get(memory::list).post(memory::create))
         .route("/memory/{id}", axum::routing::delete(memory::destroy))
         .route("/documents", get(documents::list).post(documents::create))

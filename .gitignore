@@ -1,5 +1,6 @@
 # Rust
 backend/target/
+desktop/src-tauri/target/
 
 # Node
 node_modules/

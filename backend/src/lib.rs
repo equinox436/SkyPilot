@@ -14,7 +14,7 @@ pub mod worker;
 pub mod ws;
 
 use axum::Router;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 
 pub use config::Config;
@@ -23,19 +23,30 @@ pub use state::AppState;
 /// Builds the application router. Kept separate from `main` so integration
 /// tests can drive it without binding a port.
 pub fn build_router(state: AppState) -> Router {
-    let cors = match state.config.cors_allow_origin.as_str() {
+    // `*` keeps local development wide open; anything else is a
+    // comma-separated list, because the dashboard (Vite) and the Tauri
+    // desktop shell each come from their own origin.
+    let cors = match state.config.cors_allow_origin.trim() {
         "*" => CorsLayer::new()
             .allow_origin(Any)
             .allow_methods(Any)
             .allow_headers(Any),
-        origin => CorsLayer::new()
-            .allow_origin(
-                origin
-                    .parse::<axum::http::HeaderValue>()
-                    .expect("CORS_ALLOW_ORIGIN must be a valid origin or *"),
-            )
-            .allow_methods(tower_http::cors::Any)
-            .allow_headers(tower_http::cors::Any),
+        list => {
+            let origins: Vec<axum::http::HeaderValue> = list
+                .split(',')
+                .map(str::trim)
+                .filter(|origin| !origin.is_empty())
+                .map(|origin| {
+                    origin
+                        .parse()
+                        .expect("CORS_ALLOW_ORIGIN must be origins separated by commas, or *")
+                })
+                .collect();
+            CorsLayer::new()
+                .allow_origin(AllowOrigin::list(origins))
+                .allow_methods(tower_http::cors::Any)
+                .allow_headers(tower_http::cors::Any)
+        }
     };
 
     Router::new()

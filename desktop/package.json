@@ -1,0 +1,14 @@
+{
+  "name": "skypilot-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "SkyPilot desktop shell: the dashboard plus screen, mouse and keyboard control",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "icon": "tauri icon"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0"
+  }
+}

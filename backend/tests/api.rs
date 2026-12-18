@@ -971,16 +971,39 @@ async fn activity_records_actions_and_stays_private() {
     let arr = rows.as_array().unwrap();
     assert!(arr.iter().all(|r| r["action"] == "Account created"));
 
-    // There is no write endpoint: the trail cannot be edited from the client.
-    let (status, _) = authed(
+    // A client may append its own actions — the desktop app logs every screen,
+    // mouse and keyboard action here — but rows stay per user and nothing over
+    // HTTP can edit or delete one that already exists.
+    let (status, created) = authed(
         &app,
         &other,
         "POST",
         "/api/v1/activity",
-        Some(json!({ "action": "Forged entry" })),
+        Some(json!({ "action": "Clicked", "target": "Desktop (420, 300)" })),
     )
     .await;
-    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["result"], "recorded");
+    assert_eq!(created["actor"], "You");
+
+    // Validation mirrors the table's constraints, so a bad payload is a 400
+    // rather than a CHECK violation surfacing as a 500.
+    for payload in [
+        json!({ "action": "Typed", "target": "x", "result": "whatever" }),
+        json!({ "action": "   ", "target": "x" }),
+        json!({ "action": "a".repeat(81), "target": "x" }),
+    ] {
+        let (status, _) = authed(&app, &other, "POST", "/api/v1/activity", Some(payload)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    // The other account never sees the appended row.
+    let (_, rows) = authed(&app, &token, "GET", "/api/v1/activity", None).await;
+    let arr = rows.as_array().unwrap();
+    assert!(
+        arr.iter().all(|r| r["action"] != "Clicked"),
+        "trails stay per user: {arr:?}"
+    );
 
     // Deleting the agent records it too.
     authed(

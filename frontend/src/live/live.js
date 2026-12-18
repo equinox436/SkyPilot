@@ -4,7 +4,7 @@
 // (task.created, activity.created, agent.deleted, ...). Pages subscribe and
 // refetch what they show, so the dashboard never needs a manual reload.
 
-import { ensureFreshToken, onUnauthenticatedChange } from '../api/client.js'
+import { ensureFreshToken, onUnauthenticatedChange, wsUrl } from '../api/client.js'
 
 const MAX_BACKOFF_MS = 15000
 
@@ -23,12 +23,6 @@ function setStatus(next) {
   if (status === next) return
   status = next
   statusHandlers.forEach((fn) => fn(next))
-}
-
-function endpoint() {
-  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
-  // Same origin: in dev Vite proxies /api (including websockets) to :8080.
-  return `${proto}://${window.location.host}/api/v1/ws`
 }
 
 function scheduleReconnect() {
@@ -55,7 +49,7 @@ async function open() {
 
   let ws
   try {
-    ws = new WebSocket(`${endpoint()}?token=${encodeURIComponent(token)}`)
+    ws = new WebSocket(wsUrl(token))
   } catch {
     scheduleReconnect()
     return

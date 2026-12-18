@@ -257,13 +257,6 @@ export const desktopFolders = [
   { path: 'C:\\Users\\sid\\Downloads', access: 'Read only', added: 'Added Tue, 08:47' },
 ]
 
-export const desktopActions = [
-  { id: 1, text: 'Wrote rust-frameworks-report.md to Documents\\SkyPilot', time: 'Today, 14:31', status: 'approved' },
-  { id: 2, text: 'Read 12 files from Desktop\\Reports', time: 'Today, 12:02', status: 'approved' },
-  { id: 3, text: 'Delete old-draft.md', time: 'Today, 12:10', status: 'denied' },
-  { id: 4, text: 'Opened Notepad with release-notes-v0.3.md', time: 'Yesterday, 10:28', status: 'approved' },
-]
-
 export const searchResults = [
   {
     title: 'Framework one: documentation',

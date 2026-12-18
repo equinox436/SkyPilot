@@ -13,7 +13,7 @@ week 14, Release 1.0 at the end of week 20.
 backend/      Rust + Axum API, PostgreSQL (SQLx), JWT auth        [Phase 1-2, 5-6, 9 done]
 frontend/     React + Vite + Tailwind dashboard, wired to API    [Phase 3-6, 9 done]
 worker/       Node.js + Playwright browser agent                 [Phase 7 core done]
-desktop/      Tauri desktop app                                  [Phase 8, planned]
+desktop/      Tauri desktop app                                  [Phase 8 done]
 ```
 
 What works end to end today: register / sign in / stay signed in (refresh
@@ -27,9 +27,10 @@ and narrates every step into the task detail screen as it works. Workflows are
 real as well: save a task as a named plan (its recorded steps come along),
 re-run it with one click, delete it, and let the backend scheduler queue it
 again on its schedule — manual, Mondays 08:00, weekdays 09:30 or every six
-hours. Integrations serve the service catalog with each account's own
-connections. Still UI-only mock data: the desktop control panels (those need
-the Tauri app), the dashboard timeline and the sample plan on task detail.
+hours. Integrations serve the service catalog with each account's own connections.
+The desktop app wraps the same dashboard and adds real screen, mouse and
+keyboard control. Still UI-only mock data: the dashboard timeline, the sample
+plan on task detail and the approved-folder list on Desktop Control.
 
 ## Quick start (local)
 
@@ -46,6 +47,9 @@ cd frontend && npm install && npm run dev # http://localhost:5173
 
 # 3. Browser worker (separate terminal; runs one task per invocation with --once)
 cd worker && npm install && npm start     # add -- --once to stop after one task
+
+# 4. Desktop app (optional — needs the backend on :8080)
+cd desktop && npm install && npm run dev  # dashboard in a window, with control
 ```
 
 ## API
@@ -80,7 +84,8 @@ cd worker && npm install && npm start     # add -- --once to stop after one task
 | GET | `/api/v1/integrations` | Bearer | Service catalog with this account's connections |
 | POST | `/api/v1/integrations/{id}/connect` | Bearer | Connect an account label (409 when already connected) |
 | DELETE | `/api/v1/integrations/{id}` | Bearer | Disconnect; 404 when it was never connected |
-| GET | `/api/v1/activity` | Bearer | Append-only audit trail, newest first (read-only) |
+| GET | `/api/v1/activity` | Bearer | Append-only audit trail, newest first |
+| POST | `/api/v1/activity` | Bearer | Append one validated row (desktop action log) |
 | GET | `/api/v1/memory` | Bearer | Memory notes across agents |
 | POST | `/api/v1/memory` | Bearer | Store a memory note |
 | DELETE | `/api/v1/memory/{id}` | Bearer | Forget one memory |
@@ -145,6 +150,35 @@ Tunables: `WORKER_API`, `WORKER_TOKEN`, `POLL_MS`, `BROWSER_KIND`
 The worker uses the system browser through `playwright-core`, so no browser
 download is required.
 
+## Desktop app
+
+`desktop/` is a Tauri 2 shell around the same dashboard, with a system tray
+entry (show / quit). It serves the built frontend from `frontend/dist` — or
+the Vite dev server while developing — and calls the API at
+`http://127.0.0.1:8080`; set the `skypilot.api_url` localStorage key (or build
+with `VITE_API_URL`) to point somewhere else.
+
+The shell adds what a browser page is not allowed to do, exposed to the
+Desktop Control screen as commands:
+
+| Command | Does |
+| --- | --- |
+| `capture_screen` | PNG of the primary monitor, downscaled to 1152px wide |
+| `screen_info` | width, height and name of that monitor |
+| `mouse_move` / `mouse_click` / `mouse_scroll` | absolute pointer control; positive scroll is down |
+| `type_text` / `key_press` | text, plus named keys (Enter, Tab, Escape, arrows, …) |
+
+Nothing reaches the machine until **Control armed** is switched on in the UI;
+attempts made while it is off are logged as denied. Every attempt is appended
+to the screen's own list and written to the activity history through
+`POST /api/v1/activity`, which validates the same limits the table enforces.
+
+```bash
+cd desktop && npm install
+npm run dev     # opens the window against the dev server on :5173
+npm run build   # installer + portable exe under src-tauri/target/release/bundle
+```
+
 ## Tests
 
 ```bash
@@ -154,6 +188,11 @@ $env:DATABASE_URL="postgres://skypilot:skypilot@localhost:5432/skypilot"
 cargo test          # unit + integration tests
 cargo fmt --check
 cargo clippy -- -D warnings
+
+cd ../desktop/src-tauri          # desktop shell
+cargo fmt --check && cargo clippy -- -D warnings
+
+cd ../../frontend && npm run build   # dashboard bundle
 ```
 
 CI runs the same gates on every pull request (`.github/workflows/ci.yml`).

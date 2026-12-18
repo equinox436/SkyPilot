@@ -9,6 +9,9 @@ pub struct Config {
     pub access_ttl_secs: i64,
     pub refresh_ttl_secs: i64,
     pub bind_addr: String,
+    /// Comma-separated origins allowed to call the API, or `*`. The desktop
+    /// shell has its own origin (tauri://localhost / http://tauri.localhost),
+    /// so it is on by default next to the Vite dev server.
     pub cors_allow_origin: String,
     /// Shared secret the browser worker sends in `x-worker-token`.
     pub worker_token: String,
@@ -30,8 +33,9 @@ impl Config {
             access_ttl_secs: int_env("ACCESS_TTL_SECS", 900)?,
             refresh_ttl_secs: int_env("REFRESH_TTL_SECS", 604800)?,
             bind_addr: std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into()),
-            cors_allow_origin: std::env::var("CORS_ALLOW_ORIGIN")
-                .unwrap_or_else(|_| "http://localhost:5173".into()),
+            cors_allow_origin: std::env::var("CORS_ALLOW_ORIGIN").unwrap_or_else(|_| {
+                "http://localhost:5173,http://tauri.localhost,tauri://localhost".into()
+            }),
             worker_token: std::env::var("WORKER_TOKEN")
                 .unwrap_or_else(|_| "skypilot-local-worker".into()),
             refresh_grace_secs: int_env("REFRESH_GRACE_SECS", 60)?,
