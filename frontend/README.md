@@ -38,14 +38,13 @@ npm run build    # production build
 src/
   components/   Sidebar, page header, card, avatar, spinner
   pages/        One file per screen
-  data/mock.js  Seeded data — replaced by API calls in Phases 3-6
+  data/derive.js Pure derivations (timeline bars, step statuses) + tests
   index.css     Tailwind theme tokens (brand, success, danger, warning)
 ```
 
 ## Notes
 
-- Data is mocked in `src/data/mock.js`; live counters, logs and progress
-  simulate the WebSocket updates planned for Phase 3.
+- Every screen reads the Rust backend over `/api/v1`; WebSocket events
+  (`src/live/`) refresh counters, logs and progress in place.
+- `npm test` runs the vitest suite for the pure derivation helpers.
 - Styling uses Tailwind CSS v4 with a custom `brand` palette.
-- Auth, real task execution and the Playwright worker arrive with the
-  backend phases of the plan.

@@ -7,6 +7,7 @@ pub mod activity;
 pub mod agents;
 pub mod auth;
 pub mod documents;
+pub mod folders;
 pub mod health;
 pub mod integrations;
 pub mod marketplace;
@@ -42,6 +43,9 @@ pub fn router() -> Router<AppState> {
             "/documents/{id}",
             get(documents::get_one).delete(documents::destroy),
         )
+        // Approved folder access for the desktop agent.
+        .route("/folders", get(folders::list).post(folders::create))
+        .route("/folders/{id}", axum::routing::delete(folders::destroy))
         .route("/marketplace", get(marketplace::list))
         .route("/marketplace/{slug}/install", post(marketplace::install))
         // Saved plans: save one, re-run it, or forget it.

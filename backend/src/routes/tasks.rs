@@ -19,6 +19,7 @@ struct TaskRow {
     agent_name: Option<String>,
     result: Option<String>,
     created_at: chrono::DateTime<chrono::Utc>,
+    updated_at: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(Debug, Serialize)]
@@ -31,6 +32,9 @@ pub struct TaskOut {
     /// Final answer written by the worker, once the task is done.
     pub result: Option<String>,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    /// Last status change: the end of the execution span the dashboard's
+    /// timeline draws (a task still in flight just keeps its `created_at`).
+    pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,7 +44,7 @@ pub struct CreateTask {
 }
 
 const TASK_SELECT: &str = "SELECT t.id, t.prompt, t.status, t.agent_id, a.name AS agent_name, \
-                           t.result, t.created_at FROM tasks t \
+                           t.result, t.created_at, t.updated_at FROM tasks t \
                            LEFT JOIN agents a ON a.id = t.agent_id AND a.user_id = t.user_id";
 
 /// GET /api/v1/tasks - newest first, only this user's tasks.
@@ -195,6 +199,7 @@ fn to_out(row: TaskRow) -> TaskOut {
         agent: row.agent_name,
         result: row.result,
         created_at: row.created_at,
+        updated_at: row.updated_at,
     }
 }
 

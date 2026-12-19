@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Check } from 'lucide-react'
+import { Check, X } from 'lucide-react'
 import { Card, PageHeader, Spinner } from '../components/ui.jsx'
-import { taskSteps, liveLog, taskList } from '../data/mock.js'
 import { fetchTask, fetchTaskSteps, formatWhen, updateTaskStatus } from '../api/data.js'
+import { derivePlan } from '../data/derive.js'
 import { useLive } from '../live/useLive.js'
 
 const statusLabel = {
@@ -21,14 +21,7 @@ const kindLabel = {
   error: 'Worker',
 }
 
-const extraLog = [
-  'Extracted the license of framework three',
-  'Opened the fourth framework site',
-  'Compared star counts across repositories',
-  'Saved page notes to task memory',
-]
-
-/** "Today, 14:17"-style clock for the live log column. */
+/** "14:17"-style clock for the live log column. */
 const clock = (iso) => {
   const date = new Date(iso)
   return `${String(date.getHours()).padStart(2, '0')}:${String(
@@ -39,6 +32,8 @@ const clock = (iso) => {
 function StepRow({ step }) {
   const done = step.status === 'done'
   const running = step.status === 'running'
+  const waiting = step.status === 'waiting'
+  const failed = step.status === 'failed'
 
   return (
     <li
@@ -53,6 +48,12 @@ function StepRow({ step }) {
           </span>
         ) : running ? (
           <Spinner className="h-[18px] w-[18px]" />
+        ) : failed ? (
+          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-danger/10">
+            <X size={13} className="text-danger" strokeWidth={3} />
+          </span>
+        ) : waiting ? (
+          <span className="h-[18px] w-[18px] rounded-full border-2 border-warning" />
         ) : (
           <span className="h-[18px] w-[18px] rounded-full border-2 border-slate-300" />
         )}
@@ -74,6 +75,10 @@ function StepRow({ step }) {
           <span className="font-medium text-success">Done · {step.duration}</span>
         ) : running ? (
           <span className="font-medium text-brand-600">Watch live</span>
+        ) : waiting ? (
+          <span className="font-medium text-warning">Waiting for approval</span>
+        ) : failed ? (
+          <span className="font-medium text-danger">Failed</span>
         ) : (
           <span className="text-slate-500">Queued</span>
         )}
@@ -84,25 +89,20 @@ function StepRow({ step }) {
 
 export default function TaskDetail() {
   const { taskId } = useParams()
-  // Demo ids come from mock data; anything else is a real task from the API.
-  const mockTask = taskList.find((t) => t.id === taskId)
-  const isMock = Boolean(mockTask)
-  const [realTask, setRealTask] = useState(null)
+  const [task, setTask] = useState(null)
   const [steps, setSteps] = useState([])
 
   const loadTask = useCallback(() => {
-    if (isMock) return
     fetchTask(taskId)
-      .then(setRealTask)
-      .catch(() => setRealTask(undefined))
-  }, [taskId, isMock])
+      .then(setTask)
+      .catch(() => setTask(undefined))
+  }, [taskId])
 
   const loadSteps = useCallback(() => {
-    if (isMock) return
     fetchTaskSteps(taskId)
       .then(setSteps)
       .catch(() => {})
-  }, [taskId, isMock])
+  }, [taskId])
 
   useEffect(() => {
     loadTask()
@@ -112,7 +112,6 @@ export default function TaskDetail() {
   // Live: new steps are appended as the worker writes them; anything else
   // (status changes, a finished run) refreshes the whole task.
   useLive((envelope) => {
-    if (isMock) return
     if (envelope.kind === 'task.step' && envelope.data?.task_id === taskId) {
       setSteps((current) =>
         current.some((step) => step.id === envelope.data.id)
@@ -125,34 +124,8 @@ export default function TaskDetail() {
     loadSteps()
   })
 
-  const task = mockTask ?? realTask
-  const title = task?.title ?? task?.prompt ?? 'Research the latest Rust frameworks'
-  const status = task?.status ?? (realTask ? 'queued' : 'running')
-  const [progress, setProgress] = useState(50)
-  const [log, setLog] = useState(liveLog)
-  const [elapsed, setElapsed] = useState(0)
-  const [paused, setPaused] = useState(false)
-
-  // The demo timeline animates; real tasks are driven by worker events.
-  useEffect(() => {
-    if (isMock || paused) return
-    let i = 0
-    const id = setInterval(() => {
-      setElapsed((e) => e + 1)
-      setProgress((p) => (p >= 62 ? 50 : p + 2))
-      if (i % 3 === 2) {
-        const now = new Date()
-        const time = `${String(now.getHours()).padStart(2, '0')}:${String(
-          now.getMinutes(),
-        ).padStart(2, '0')}`
-        setLog((l) =>
-          [...l, { time, text: extraLog[(i / 3) % extraLog.length | 0] }].slice(-7),
-        )
-      }
-      i += 1
-    }, 2000)
-    return () => clearInterval(id)
-  }, [isMock, paused])
+  const title = task?.prompt ?? ''
+  const status = task?.status ?? 'queued'
 
   const stopTask = async () => {
     try {
@@ -163,17 +136,26 @@ export default function TaskDetail() {
     }
   }
 
-  const runningStep = taskSteps.find((s) => s.status === 'running')
+  // A failed task can be requeued: the worker claims queued tasks, so this
+  // is a real retry, not a cosmetic one.
+  const retryTask = async () => {
+    try {
+      await updateTaskStatus(taskId, 'queued')
+      loadTask()
+    } catch {
+      /* the live event will refresh it anyway */
+    }
+  }
 
-  // Real task still loading, or it does not exist for this user.
-  if (!isMock && realTask === null) {
+  // Still loading, or the task does not exist for this user.
+  if (task === null) {
     return (
       <div className="flex h-full items-center justify-center px-8 py-7">
         <Spinner />
       </div>
     )
   }
-  if (!isMock && realTask === undefined) {
+  if (task === undefined) {
     return (
       <div className="px-8 py-7">
         <Card className="px-6 py-10 text-center">
@@ -186,29 +168,20 @@ export default function TaskDetail() {
     )
   }
 
-  // Execution plan: mock steps for the demo, the worker's own narration
-  // for a real task.
-  const plan = isMock
-    ? taskSteps
-    : steps.map((step, index) => ({
-        n: step.seq,
-        title: step.message,
-        agent: kindLabel[step.kind] ?? 'Worker',
-        status:
-          status === 'running' && index === steps.length - 1 ? 'running' : 'done',
-        duration: formatWhen(step.created_at),
-      }))
+  // Execution plan: the worker's own narration, step status derived from the
+  // task's status and each step's kind.
+  const plan = derivePlan(steps, task).map((step) => ({
+    ...step,
+    agent: kindLabel[step.kind] ?? 'Worker',
+  }))
 
-  const entries = isMock
-    ? log
-    : steps.slice(-7).map((step) => ({
-        time: clock(step.created_at),
-        text: step.message,
-      }))
+  const entries = steps.slice(-7).map((step) => ({
+    time: clock(step.created_at),
+    text: step.message,
+  }))
 
-  const barWidth = isMock
-    ? progress
-    : status === 'completed' || status === 'failed'
+  const barWidth =
+    status === 'completed' || status === 'failed'
       ? 100
       : status === 'waiting'
         ? 75
@@ -216,9 +189,8 @@ export default function TaskDetail() {
           ? 55
           : 8
 
-  const statusNote = isMock
-    ? 'Browser Agent is visiting framework websites'
-    : status === 'queued'
+  const statusNote =
+    status === 'queued'
       ? 'Waiting for a browser worker to pick it up'
       : status === 'running'
         ? 'Browser agent is working through the steps below'
@@ -233,41 +205,26 @@ export default function TaskDetail() {
       <PageHeader
         breadcrumb={['Tasks', title]}
         title={title}
-        subtitle={
-          isMock
-            ? 'Compare the top five, prepare a report and save it to my computer.'
-            : (realTask?.prompt ?? '')
-        }
+        subtitle={task.prompt}
         actions={
           <>
             <span className="flex items-center gap-2 rounded-full bg-brand-50 px-3.5 py-2 text-[13.5px] font-medium text-brand-700">
               <span className="h-2 w-2 rounded-full bg-brand-500" />
-              {isMock && paused ? 'Paused' : statusLabel[status] || 'Running'}
+              {statusLabel[status] || 'Running'}
             </span>
-            {isMock ? (
-              status === 'running' ? (
-                <>
-                  <button
-                    onClick={() => setPaused((p) => !p)}
-                    className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-[14px] font-medium text-slate-700 shadow-sm hover:bg-slate-50"
-                  >
-                    {paused ? 'Resume' : 'Pause'}
-                  </button>
-                  <button className="rounded-lg border border-danger/30 bg-white px-4 py-2.5 text-[14px] font-medium text-danger shadow-sm hover:bg-red-50">
-                    Stop task
-                  </button>
-                </>
-              ) : status === 'failed' ? (
-                <button className="rounded-lg bg-brand-600 px-4 py-2.5 text-[14px] font-semibold text-white shadow-sm hover:bg-brand-700">
-                  Retry failed steps
-                </button>
-              ) : null
-            ) : status === 'running' || status === 'waiting' ? (
+            {status === 'running' || status === 'waiting' ? (
               <button
                 onClick={stopTask}
                 className="rounded-lg border border-danger/30 bg-white px-4 py-2.5 text-[14px] font-medium text-danger shadow-sm hover:bg-red-50"
               >
                 Stop task
+              </button>
+            ) : status === 'failed' ? (
+              <button
+                onClick={retryTask}
+                className="rounded-lg bg-brand-600 px-4 py-2.5 text-[14px] font-semibold text-white shadow-sm hover:bg-brand-700"
+              >
+                Retry task
               </button>
             ) : null}
           </>
@@ -278,7 +235,7 @@ export default function TaskDetail() {
       <Card className="mb-6 px-6 py-4">
         <div className="flex items-center justify-between">
           <span className="text-[14.5px] font-semibold text-slate-900">
-            {isMock ? `Step ${task?.steps ?? '4 of 8'}` : `${steps.length} step${steps.length === 1 ? '' : 's'} recorded`}
+            {steps.length} step{steps.length === 1 ? '' : 's'} recorded
           </span>
           <span className="text-[14px] text-slate-600">{statusNote}</span>
         </div>
@@ -312,13 +269,13 @@ export default function TaskDetail() {
 
         <div className="space-y-6">
           {/* The worker's answer, once there is one */}
-          {!isMock && realTask?.result ? (
+          {task.result ? (
             <Card className="px-6 py-5">
               <h2 className="mb-3 text-[15.5px] font-semibold text-slate-900">
                 Result
               </h2>
               <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-slate-700">
-                {realTask.result}
+                {task.result}
               </p>
             </Card>
           ) : null}
@@ -361,15 +318,13 @@ export default function TaskDetail() {
               <div className="flex items-start justify-between gap-4">
                 <dt className="text-slate-500">Started</dt>
                 <dd className="text-right text-slate-800">
-                  {isMock ? 'Today, 14:17' : formatWhen(realTask.created_at)}
+                  {formatWhen(task.created_at)}
                 </dd>
               </div>
               <div className="flex items-start justify-between gap-4">
                 <dt className="text-slate-500">Agent</dt>
                 <dd className="text-right text-slate-800">
-                  {isMock
-                    ? 'Manager, Research, Browser, Analyst, Document'
-                    : (realTask.agent ?? 'No agent assigned')}
+                  {task.agent ?? 'No agent assigned'}
                 </dd>
               </div>
               <div className="flex items-start justify-between gap-4">
@@ -381,20 +336,12 @@ export default function TaskDetail() {
               <div className="flex items-start justify-between gap-4">
                 <dt className="text-slate-500">Output</dt>
                 <dd className="text-right text-slate-800">
-                  {isMock
-                    ? 'Report in Documents'
-                    : realTask.result
-                      ? 'Result recorded'
-                      : 'Pending'}
+                  {task.result ? 'Result recorded' : 'Pending'}
                 </dd>
               </div>
             </dl>
             <p className="mt-4 text-[13px] text-slate-500">
-              {isMock ? (
-                <>
-                  Step {runningStep.n} running for {elapsed}s.
-                </>
-              ) : steps.length ? (
+              {steps.length ? (
                 <>
                   {steps.length} step{steps.length === 1 ? '' : 's'} recorded,
                   last at {clock(steps[steps.length - 1].created_at)}.

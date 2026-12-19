@@ -10,10 +10,15 @@ import {
   X,
 } from 'lucide-react'
 import { PageHeader, Card, Badge } from '../components/ui.jsx'
-import { desktopFolders } from '../data/mock.js'
 import { desktop } from '../api/desktop.js'
 import { api } from '../api/client.js'
-import { timeAgo } from '../api/data.js'
+import {
+  createFolder,
+  deleteFolder,
+  fetchFolders,
+  formatWhen,
+  timeAgo,
+} from '../api/data.js'
 
 /** Keys the panel can press; the Rust side maps these names to real keys. */
 const KEYS = [
@@ -346,18 +351,64 @@ function LiveScreen({ onLog }) {
 }
 
 export default function DesktopControl() {
-  const [folders, setFolders] = useState(desktopFolders)
+  // null = still loading, array = this account's approved folders.
+  const [folders, setFolders] = useState(null)
+  const [folderError, setFolderError] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [path, setPath] = useState('')
+  const [access, setAccess] = useState('read')
+  const [saving, setSaving] = useState(false)
+  const [formError, setFormError] = useState('')
   const [actions, setActions] = useState([])
 
-  function addFolder() {
-    setFolders((list) => [
-      ...list,
-      {
-        path: `C:\\Users\\sid\\Documents\\New folder ${list.length + 1}`,
-        access: 'Read only',
-        added: 'Added just now',
-      },
-    ])
+  function loadFolders() {
+    fetchFolders()
+      .then((rows) => {
+        setFolders(rows)
+        setFolderError('')
+      })
+      .catch((err) => {
+        setFolders((current) => current ?? [])
+        setFolderError(err?.message || 'Could not reach the backend')
+      })
+  }
+
+  useEffect(() => {
+    loadFolders()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  async function submitFolder(e) {
+    e.preventDefault()
+    setFormError('')
+    if (!path.trim()) {
+      setFormError(
+        'Enter the full path of a folder, for example C:\\Users\\you\\Documents.',
+      )
+      return
+    }
+    setSaving(true)
+    try {
+      await createFolder(path.trim(), access)
+      setPath('')
+      setAccess('read')
+      setAdding(false)
+      loadFolders()
+    } catch (err) {
+      setFormError(err?.message || 'Could not approve that folder')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function removeFolder(folder) {
+    setFolderError('')
+    try {
+      await deleteFolder(folder.id)
+      setFolders((list) => (list ?? []).filter((f) => f.id !== folder.id))
+    } catch (err) {
+      setFolderError(err?.message || 'Could not remove that folder')
+    }
   }
 
   /**
@@ -397,11 +448,11 @@ export default function DesktopControl() {
         subtitle="The desktop app may only read and write inside folders you choose here."
         actions={
           <button
-            onClick={addFolder}
+            onClick={() => setAdding((open) => !open)}
             className="flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-[14px] font-semibold text-white shadow-sm hover:bg-brand-700"
           >
             <FolderPlus size={16} />
-            Add folder
+            {adding ? 'Close' : 'Add folder'}
           </button>
         }
       />
@@ -414,44 +465,102 @@ export default function DesktopControl() {
             <h2 className="mb-4 text-[15.5px] font-semibold text-slate-900">
               Approved folders
             </h2>
-            <ul className="space-y-3">
-              {folders.map((folder, i) => (
-                <li
-                  key={folder.path + i}
-                  className="flex items-center gap-4 rounded-lg border border-slate-200 px-4 py-3"
+
+            {adding ? (
+              <form
+                onSubmit={submitFolder}
+                className="mb-5 flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-slate-50/60 px-4 py-3.5"
+              >
+                <label className="min-w-[300px] flex-1">
+                  <span className="mb-1.5 block text-[13px] font-medium text-slate-600">
+                    Folder path on this computer
+                  </span>
+                  <input
+                    value={path}
+                    onChange={(e) => setPath(e.target.value)}
+                    placeholder="C:\Users\you\Documents\SkyPilot"
+                    autoFocus
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-[14px] text-slate-800 placeholder:text-slate-400 focus:border-brand-500 focus:outline-none"
+                  />
+                </label>
+                <label>
+                  <span className="mb-1.5 block text-[13px] font-medium text-slate-600">
+                    Access
+                  </span>
+                  <select
+                    value={access}
+                    onChange={(e) => setAccess(e.target.value)}
+                    className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-[14px] text-slate-800 focus:border-brand-500 focus:outline-none"
+                  >
+                    <option value="read">Read only</option>
+                    <option value="write">Read and write</option>
+                  </select>
+                </label>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rounded-lg bg-brand-600 px-4 py-2.5 text-[14px] font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-60"
                 >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
-                    <Folder size={16} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[14px] font-medium text-slate-800">
-                      {folder.path}
-                    </div>
-                    <div className="text-[12.5px] text-slate-500">
-                      {folder.added}
-                    </div>
-                  </div>
-                  <span
-                    className={`rounded-full px-2.5 py-1 text-[12.5px] font-medium ${
-                      folder.access === 'Read only'
-                        ? 'bg-slate-100 text-slate-600'
-                        : 'bg-success/10 text-success'
-                    }`}
+                  {saving ? 'Approving…' : 'Approve folder'}
+                </button>
+                {formError ? (
+                  <p className="w-full text-[13px] font-medium text-danger">
+                    {formError}
+                  </p>
+                ) : null}
+              </form>
+            ) : null}
+
+            {folders === null ? (
+              <p className="text-[13.5px] text-slate-500">Loading folders…</p>
+            ) : folders.length === 0 ? (
+              <p className="text-[13.5px] text-slate-500">
+                No folders approved yet — approve one and agents may read or
+                write inside it. Everything else stays off limits.
+              </p>
+            ) : (
+              <ul className="space-y-3">
+                {folders.map((folder) => (
+                  <li
+                    key={folder.id}
+                    className="flex items-center gap-4 rounded-lg border border-slate-200 px-4 py-3"
                   >
-                    {folder.access}
-                  </span>
-                  <button
-                    onClick={() =>
-                      setFolders((list) => list.filter((f) => f !== folder))
-                    }
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-red-50 hover:text-danger"
-                    title="Remove folder access"
-                  >
-                    <X size={14} />
-                  </button>
-                </li>
-              ))}
-            </ul>
+                    <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
+                      <Folder size={16} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[14px] font-medium text-slate-800">
+                        {folder.path}
+                      </div>
+                      <div className="text-[12.5px] text-slate-500">
+                        Added {formatWhen(folder.created_at)}
+                      </div>
+                    </div>
+                    <span
+                      className={`rounded-full px-2.5 py-1 text-[12.5px] font-medium ${
+                        folder.access === 'read'
+                          ? 'bg-slate-100 text-slate-600'
+                          : 'bg-success/10 text-success'
+                      }`}
+                    >
+                      {folder.access === 'write' ? 'Read and write' : 'Read only'}
+                    </span>
+                    <button
+                      onClick={() => removeFolder(folder)}
+                      className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-red-50 hover:text-danger"
+                      title="Remove folder access"
+                    >
+                      <X size={14} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {folderError ? (
+              <p className="mt-3 rounded-lg bg-amber-50 px-3.5 py-2.5 text-[13px] text-amber-800">
+                {folderError}
+              </p>
+            ) : null}
             <p className="mt-4 text-[13px] text-slate-500">
               Paths outside this list are neither readable nor writable by any
               agent.
@@ -520,7 +629,9 @@ export default function DesktopControl() {
           <div className="mt-5 border-t border-slate-100 pt-4 text-[13.5px]">
             <div className="flex justify-between">
               <span className="text-slate-500">Folders approved</span>
-              <span className="font-semibold text-slate-900">{folders.length}</span>
+              <span className="font-semibold text-slate-900">
+                {folders === null ? '…' : folders.length}
+              </span>
             </div>
             <div className="mt-2.5 flex justify-between">
               <span className="text-slate-500">Actions this session</span>

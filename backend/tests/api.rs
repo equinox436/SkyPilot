@@ -1975,3 +1975,115 @@ async fn unknown_routes_return_404() {
     let (status, _) = get(&app, "/api/v1/nope", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+// --------------------------------------------------------------- folders ----
+
+#[tokio::test]
+async fn folders_are_approved_listed_and_revoked_per_user() {
+    let app = test_app().await;
+    let (_, token) = signed_in(&app, "folders").await;
+
+    // Approve one path with write access.
+    let (status, folder) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/folders",
+        Some(json!({
+            "path": "C:\\Users\\sid\\Documents\\SkyPilot",
+            "access": "write"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{folder}");
+    assert_eq!(folder["access"], "write");
+    let id = folder["id"].as_str().unwrap().to_string();
+
+    // A second path defaults to read-only.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/folders",
+        Some(json!({ "path": "C:\\Users\\sid\\Downloads" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (_, list) = authed(&app, &token, "GET", "/api/v1/folders", None).await;
+    let rows = list.as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{list}");
+    assert_eq!(rows[0]["path"], "C:\\Users\\sid\\Documents\\SkyPilot");
+    assert_eq!(rows[1]["access"], "read");
+    assert!(rows[0]["created_at"].is_string());
+
+    // The same path twice, a blank path, and an unknown access level fail.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/folders",
+        Some(json!({ "path": "C:\\Users\\sid\\Documents\\SkyPilot" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/folders",
+        Some(json!({ "path": "   " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = authed(
+        &app,
+        &token,
+        "POST",
+        "/api/v1/folders",
+        Some(json!({ "path": "C:\\Temp", "access": "root" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Another account sees none of it, and cannot revoke what it cannot see.
+    let (_, other) = signed_in(&app, "folders-other").await;
+    let (_, other_list) = authed(&app, &other, "GET", "/api/v1/folders", None).await;
+    assert_eq!(other_list.as_array().unwrap().len(), 0);
+
+    let (status, _) = authed(
+        &app,
+        &other,
+        "DELETE",
+        &format!("/api/v1/folders/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Revoking drops it from the owner's list and lands in the audit trail.
+    let (status, _) = authed(
+        &app,
+        &token,
+        "DELETE",
+        &format!("/api/v1/folders/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (_, list) = authed(&app, &token, "GET", "/api/v1/folders", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+
+    let (_, trail) = authed(&app, &token, "GET", "/api/v1/activity?limit=20", None).await;
+    let actions: Vec<&str> = trail
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["action"].as_str().unwrap())
+        .collect();
+    assert!(actions.contains(&"Approved folder"), "{trail}");
+    assert!(actions.contains(&"Removed folder access"), "{trail}");
+}

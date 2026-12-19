@@ -3,14 +3,21 @@ import { useNavigate } from 'react-router-dom'
 import { UserRound, Plus } from 'lucide-react'
 import { Card, PageHeader, Avatar } from '../components/ui.jsx'
 import { api } from '../api/client.js'
-import { createTask, fetchActivity, fetchAgents, fetchSummary, formatWhen } from '../api/data.js'
+import {
+  createTask,
+  fetchActivity,
+  fetchAgents,
+  fetchSummary,
+  fetchTasks,
+  formatWhen,
+} from '../api/data.js'
+import { buildTimelineBars, TRACK_MIN } from '../data/derive.js'
 import { useLive } from '../live/useLive.js'
-import { timeline } from '../data/mock.js'
-
-const TRACK_MIN = 480 // 9 AM -> 5 PM
 
 const statusStyles = {
+  queued: 'bg-slate-400',
   running: 'bg-brand-500',
+  waiting: 'bg-warning',
   completed: 'bg-success',
   failed: 'bg-danger',
 }
@@ -45,6 +52,8 @@ export default function Dashboard() {
   const [summary, setSummary] = useState(null)
   const [agents, setAgents] = useState([])
   const [activity, setActivity] = useState(null)
+  // null = loading, array = bars, { unavailable } = backend out of reach.
+  const [bars, setBars] = useState(null)
 
   async function loadSummary() {
     try {
@@ -75,9 +84,18 @@ export default function Dashboard() {
     }
   }
 
+  async function loadTimeline() {
+    try {
+      setBars(buildTimelineBars(await fetchTasks()))
+    } catch {
+      setBars({ unavailable: true })
+    }
+  }
+
   useEffect(() => {
     loadSummary()
     loadActivity()
+    loadTimeline()
     fetchAgents()
       .then((list) => {
         setAgents(list)
@@ -90,6 +108,7 @@ export default function Dashboard() {
   useLive(() => {
     loadSummary()
     loadActivity()
+    loadTimeline()
     fetchAgents()
       .then((list) => {
         setAgents(list)
@@ -111,6 +130,7 @@ export default function Dashboard() {
       setFlash('Task queued — open Tasks to watch the plan run.')
       await loadSummary()
       loadActivity()
+      loadTimeline()
       setTimeout(() => setFlash(''), 4000)
     } catch (err) {
       setFormError(err.message)
@@ -230,22 +250,37 @@ export default function Dashboard() {
           </div>
 
           <div className="space-y-3.5">
-            {timeline.map((row) => (
-              <div key={row.label} className="flex items-center gap-4">
-                <div className="w-[175px] shrink-0 truncate text-[13.5px] text-slate-700">
-                  {row.label}
+            {bars === null ? (
+              <p className="text-[13.5px] text-slate-500">Loading timeline…</p>
+            ) : bars.unavailable ? (
+              <p className="text-[13.5px] text-slate-500">
+                Timeline unavailable — the backend didn't respond.
+              </p>
+            ) : bars.length === 0 ? (
+              <p className="text-[13.5px] text-slate-500">
+                Nothing on today's track yet — queue a task from Quick task and
+                it shows up here.
+              </p>
+            ) : (
+              bars.map((row) => (
+                <div key={row.id} className="flex items-center gap-4">
+                  <div className="w-[175px] shrink-0 truncate text-[13.5px] text-slate-700">
+                    {row.label}
+                  </div>
+                  <div className="relative h-3 flex-1 rounded-full bg-slate-100">
+                    <div
+                      className={`absolute top-0 h-3 rounded-full ${
+                        statusStyles[row.status] ?? 'bg-slate-400'
+                      }`}
+                      style={{
+                        left: `${(row.start / TRACK_MIN) * 100}%`,
+                        width: `${((row.end - row.start) / TRACK_MIN) * 100}%`,
+                      }}
+                    />
+                  </div>
                 </div>
-                <div className="relative h-3 flex-1 rounded-full bg-slate-100">
-                  <div
-                    className={`absolute top-0 h-3 rounded-full ${statusStyles[row.status]}`}
-                    style={{
-                      left: `${(row.start / TRACK_MIN) * 100}%`,
-                      width: `${((row.end - row.start) / TRACK_MIN) * 100}%`,
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
 
           <div className="mt-5 flex items-center gap-4 pl-[191px] text-[12.5px] text-slate-500">
@@ -258,18 +293,18 @@ export default function Dashboard() {
           </div>
 
           <div className="mt-4 flex items-center gap-5 text-[13px] text-slate-600">
-            <span className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-brand-500" />
-              Running
-            </span>
-            <span className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-success" />
-              Completed
-            </span>
-            <span className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-danger" />
-              Failed
-            </span>
+            {[
+              ['bg-slate-400', 'Queued'],
+              ['bg-brand-500', 'Running'],
+              ['bg-warning', 'Waiting'],
+              ['bg-success', 'Completed'],
+              ['bg-danger', 'Failed'],
+            ].map(([dot, label]) => (
+              <span key={label} className="flex items-center gap-2">
+                <span className={`h-2.5 w-2.5 rounded-full ${dot}`} />
+                {label}
+              </span>
+            ))}
           </div>
         </Card>
 

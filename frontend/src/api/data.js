@@ -63,6 +63,17 @@ export const disconnectIntegration = (id) =>
 /** Append-only audit trail. Read-only from the client, by design. */
 export const fetchActivity = () => api('/api/v1/activity')
 
+/** Folders the desktop agent may read or write, approved per account. */
+export const fetchFolders = () => api('/api/v1/folders')
+
+/** Approves one path. `access` is `read` (read only) or `write`. */
+export const createFolder = (path, access) =>
+  apiPost('/api/v1/folders', { path, access })
+
+/** Revokes this account's access to one folder. */
+export const deleteFolder = (id) =>
+  api(`/api/v1/folders/${id}`, { method: 'DELETE' })
+
 /** Long-term memory notes. */
 export const fetchMemory = () => api('/api/v1/memory')
 
