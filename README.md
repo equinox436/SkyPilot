@@ -158,6 +158,10 @@ the Vite dev server while developing — and calls the API at
 `http://127.0.0.1:8080`; set the `skypilot.api_url` localStorage key (or build
 with `VITE_API_URL`) to point somewhere else.
 
+Closing the window hides it to the tray instead of quitting: capture, control
+and live updates keep running, the tray icon brings the window back, and
+**Quit SkyPilot** on the tray menu exits. The window opens centered.
+
 The shell adds what a browser page is not allowed to do, exposed to the
 Desktop Control screen as commands:
 
@@ -192,7 +196,7 @@ cargo clippy -- -D warnings
 cd ../desktop/src-tauri          # desktop shell
 cargo fmt --check && cargo clippy -- -D warnings
 
-cd ../../frontend && npm run build   # dashboard bundle
+cd ../../frontend && npm run build && npm test   # dashboard bundle + tests
 ```
 
 CI runs the same gates on every pull request (`.github/workflows/ci.yml`).

@@ -48,6 +48,15 @@ fn main() {
                 .build(app)?;
             Ok(())
         })
+        .on_window_event(|window, event| {
+            // Closing hides to the tray instead of quitting: the app keeps
+            // capturing and answering API calls, and the tray brings the
+            // window back. Quit lives on the tray menu.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running SkyPilot");
 }

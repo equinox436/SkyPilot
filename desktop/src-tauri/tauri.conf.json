@@ -7,7 +7,7 @@
     "beforeDevCommand": "npm --prefix ../frontend run dev",
     "devUrl": "http://localhost:5173",
     "beforeBuildCommand": "npm --prefix ../frontend run build",
-    "frontendDist": "../frontend/dist"
+    "frontendDist": "../../frontend/dist"
   },
   "app": {
     "withGlobalTauri": true,
@@ -17,7 +17,8 @@
         "width": 1280,
         "height": 860,
         "minWidth": 1024,
-        "minHeight": 640
+        "minHeight": 640,
+        "center": true
       }
     ],
     "security": {
