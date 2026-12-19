@@ -29,8 +29,11 @@ re-run it with one click, delete it, and let the backend scheduler queue it
 again on its schedule — manual, Mondays 08:00, weekdays 09:30 or every six
 hours. Integrations serve the service catalog with each account's own connections.
 The desktop app wraps the same dashboard and adds real screen, mouse and
-keyboard control. Still UI-only mock data: the dashboard timeline, the sample
-plan on task detail and the approved-folder list on Desktop Control.
+keyboard control; closing the window hides it to the tray instead of
+quitting, and `npm run build` in `desktop/` produces a standalone installer
+and portable exe that run without the dev server. No screen serves mock data
+anymore: the dashboard timeline, the step plan on task detail and the folder
+list on Desktop Control are all read from the API.
 
 ## Quick start (local)
 
