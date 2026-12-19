@@ -86,7 +86,15 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Tests
         working-directory: desktop/src-tauri
-        run: cargo test
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          cargo test -j 2 2>&1 | tee /tmp/desktop-test.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            tail -n 10 /tmp/desktop-test.log | sed 's/^/::error::/'
+            exit "$code"
+          fi
 
   worker:
     name: worker (syntax check)
