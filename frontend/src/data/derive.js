@@ -66,6 +66,31 @@ export function stepDuration(fromIso, toIso) {
 }
 
 /**
+ * Folds freshly fetched or pushed history rows into the list already on
+ * screen: newest first, ids never repeated, capped like the card.
+ */
+export function mergeHistory(incoming, existing) {
+  const seen = new Set(existing.map((row) => row.id))
+  return [...existing, ...incoming.filter((row) => !seen.has(row.id))].slice(
+    0,
+    12,
+  )
+}
+
+/**
+ * The Desktop Control action card: this session's rows first (they carry the
+ * audit marker), then stored history minus every row a session row already
+ * covers through its server id.
+ */
+export function mergeActionHistory(local, history) {
+  const covered = new Set(
+    local.map((row) => row.serverId).filter((id) => id !== undefined),
+  )
+  const rest = history.filter((row) => !covered.has(row.id))
+  return [...local, ...rest].slice(0, 12)
+}
+
+/**
  * Turns the worker's narrated steps into execution-plan rows.
  *
  * Every recorded step already happened, so rows are done — except the newest

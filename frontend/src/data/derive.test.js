@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   buildTimelineBars,
   derivePlan,
+  mergeActionHistory,
+  mergeHistory,
   stepDuration,
   TRACK_MIN,
 } from './derive.js'
@@ -140,5 +142,74 @@ describe('derivePlan', () => {
 
   it('handles a task with no steps yet', () => {
     expect(derivePlan([], { status: 'queued' })).toEqual([])
+  })
+})
+
+describe('mergeHistory', () => {
+  const row = (id) => ({ id, target: `row ${id}`, result: 'recorded', at: iso(10, 0) })
+
+  it('keeps existing rows first and never repeats an id', () => {
+    const merged = mergeHistory([row('a'), row('b')], [row('b')])
+    expect(merged.map((r) => r.id)).toEqual(['b', 'a'])
+  })
+
+  it('starts from an empty list', () => {
+    expect(mergeHistory([row('a')], []).map((r) => r.id)).toEqual(['a'])
+  })
+
+  it('caps the card at twelve rows', () => {
+    const many = Array.from({ length: 15 }, (_, i) => row(`n${i}`))
+    expect(mergeHistory(many, [])).toHaveLength(12)
+    // Incoming is newest first: the cap keeps the first twelve.
+    expect(mergeHistory(many, [])[11].id).toBe('n11')
+  })
+})
+
+describe('mergeActionHistory', () => {
+  const local = [
+    { id: 'l1', target: 'Moved pointer', result: 'approved', at: iso(12, 0), audit: 'saved', serverId: 's1' },
+    { id: 'l2', target: 'Typed 4 characters', result: 'denied', at: iso(12, 1), audit: 'failed' },
+  ]
+  const history = [
+    { id: 's1', target: 'Moved pointer', result: 'approved', at: iso(12, 0), audit: 'saved' },
+    { id: 's0', target: 'Armed control', result: 'recorded', at: iso(11, 0), audit: 'saved' },
+  ]
+
+  it('puts session rows first and drops the history copy they cover', () => {
+    const merged = mergeActionHistory(local, history)
+    expect(merged.map((r) => r.id)).toEqual(['l1', 'l2', 's0'])
+  })
+
+  it('keeps history rows from earlier sessions', () => {
+    const merged = mergeActionHistory([], history)
+    expect(merged.map((r) => r.id)).toEqual(['s1', 's0'])
+  })
+
+  it('shows a session row whose audit write failed (no server id)', () => {
+    const merged = mergeActionHistory([local[1]], [])
+    expect(merged[0].audit).toBe('failed')
+  })
+
+  it('treats a missing history as empty', () => {
+    expect(mergeActionHistory(local, []).map((r) => r.id)).toEqual([
+      'l1',
+      'l2',
+    ])
+  })
+
+  it('caps the merged card at twelve rows', () => {
+    const manyLocal = Array.from({ length: 10 }, (_, i) => ({
+      id: `l${i}`,
+      target: 'x',
+      result: 'recorded',
+      at: iso(12, 0),
+    }))
+    const manyHistory = Array.from({ length: 10 }, (_, i) => ({
+      id: `h${i}`,
+      target: 'y',
+      result: 'recorded',
+      at: iso(11, 0),
+    }))
+    expect(mergeActionHistory(manyLocal, manyHistory)).toHaveLength(12)
   })
 })

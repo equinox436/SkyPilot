@@ -15,10 +15,13 @@ import { api } from '../api/client.js'
 import {
   createFolder,
   deleteFolder,
+  fetchActivity,
   fetchFolders,
   formatWhen,
   timeAgo,
 } from '../api/data.js'
+import { mergeActionHistory, mergeHistory } from '../data/derive.js'
+import { useLive } from '../live/useLive.js'
 
 /** Keys the panel can press; the Rust side maps these names to real keys. */
 const KEYS = [
@@ -42,12 +45,18 @@ const controlButton =
 /** One beat of the Live toggle: a frame at most this often. */
 const LIVE_MS = 2500
 
+/** Armed control turns itself off after this long without a use. */
+const ARM_IDLE_MS = 5 * 60 * 1000
+
 function LiveScreen({ onLog }) {
   const available = desktop.available()
   const inFlight = useRef(null)
   const [frame, setFrame] = useState(null)
   const [live, setLive] = useState(false)
   const [armed, setArmed] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  // Bumped on every control attempt; the idle timer restarts with it.
+  const [beats, setBeats] = useState(0)
   const [hint, setHint] = useState(null)
   const [error, setError] = useState(null)
   const [x, setX] = useState('480')
@@ -108,6 +117,21 @@ function LiveScreen({ onLog }) {
   }, [live, available])
 
   /**
+   * Arming is a real grant, so it asks first; once armed, five minutes
+   * without a use takes it back. Every transition lands in the log.
+   */
+  useEffect(() => {
+    if (!armed) return undefined
+    const timer = setTimeout(() => {
+      setArmed(false)
+      setHint('Control turned itself off after 5 minutes without use.')
+      onLog('Control turned itself off after 5 minutes idle', 'recorded')
+    }, ARM_IDLE_MS)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [armed, beats])
+
+  /**
    * Runs one control action. Nothing reaches the machine while control is
    * off: the attempt is logged as denied, which is what the safety rule on
    * this screen promises.
@@ -118,6 +142,7 @@ function LiveScreen({ onLog }) {
       onLog(label, 'denied')
       return
     }
+    setBeats((n) => n + 1)
     try {
       await run()
       setHint(null)
@@ -128,6 +153,20 @@ function LiveScreen({ onLog }) {
       setHint(message)
       onLog(`${label} — ${message}`, 'denied')
     }
+  }
+
+  function armOn() {
+    setConfirming(false)
+    setArmed(true)
+    setHint(null)
+    onLog('Armed control', 'recorded')
+  }
+
+  function armOff() {
+    setArmed(false)
+    setConfirming(false)
+    setHint(null)
+    onLog('Disarmed control', 'recorded')
   }
 
   if (!available) {
@@ -201,32 +240,54 @@ function LiveScreen({ onLog }) {
         </p>
       ) : null}
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
-        <div className="text-[13.5px] text-slate-600">
-          <span className="font-medium text-slate-800">Mouse and keyboard</span>{' '}
-          — off means nothing here can touch your machine.
+      {confirming ? (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand-200 bg-brand-50/60 px-4 py-3">
+          <div className="max-w-xl text-[13.5px] leading-snug text-slate-600">
+            <span className="font-medium text-slate-800">
+              Turn on mouse and keyboard control?
+            </span>{' '}
+            While armed, this panel moves your real mouse and types into
+            whatever has focus. Control turns itself off after 5 minutes
+            without use.
+          </div>
+          <div className="flex gap-2">
+            <button
+              onClick={armOn}
+              className="rounded-lg border border-success/40 bg-success/10 px-3.5 py-2 text-[13px] font-medium text-success hover:bg-success/15"
+            >
+              Turn on control
+            </button>
+            <button
+              onClick={() => setConfirming(false)}
+              className={controlButton}
+            >
+              Cancel
+            </button>
+          </div>
         </div>
-        <button
-          onClick={() => {
-            const next = !armed
-            setArmed(next)
-            setHint(null)
-            onLog(next ? 'Armed control' : 'Disarmed control', 'recorded')
-          }}
-          role="switch"
-          aria-checked={armed}
-          className={`flex items-center gap-2 rounded-lg border px-3.5 py-2 text-[13px] font-medium ${
-            armed
-              ? 'border-success/40 bg-success/10 text-success'
-              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <span
-            className={`h-2 w-2 rounded-full ${armed ? 'bg-success' : 'bg-slate-300'}`}
-          />
-          {armed ? 'Control armed' : 'Control off'}
-        </button>
-      </div>
+      ) : (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+          <div className="text-[13.5px] text-slate-600">
+            <span className="font-medium text-slate-800">Mouse and keyboard</span>{' '}
+            — off means nothing here can touch your machine.
+          </div>
+          <button
+            onClick={() => (armed ? armOff() : setConfirming(true))}
+            role="switch"
+            aria-checked={armed}
+            className={`flex items-center gap-2 rounded-lg border px-3.5 py-2 text-[13px] font-medium ${
+              armed
+                ? 'border-success/40 bg-success/10 text-success'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${armed ? 'bg-success' : 'bg-slate-300'}`}
+            />
+            {armed ? 'Control armed' : 'Control off'}
+          </button>
+        </div>
+      )}
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 px-3.5 py-3">
@@ -360,6 +421,9 @@ export default function DesktopControl() {
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
   const [actions, setActions] = useState([])
+  // null = still loading, array = stored Desktop control rows from the
+  // audit trail (earlier sessions, other tabs).
+  const [history, setHistory] = useState(null)
 
   function loadFolders() {
     fetchFolders()
@@ -373,10 +437,55 @@ export default function DesktopControl() {
       })
   }
 
+  /**
+   * The stored half of the action card: every Desktop control row the
+   * backend already holds, shaped like a session row so one list can show
+   * both. Rows pushed while the fetch is in flight are kept, not dropped.
+   */
+  function loadHistory() {
+    fetchActivity()
+      .then((rows) => {
+        const stored = rows
+          .filter((row) => row.action === 'Desktop control')
+          .map((row) => ({
+            id: row.id,
+            target: row.target,
+            result: row.result,
+            at: row.created_at,
+            audit: 'saved',
+          }))
+        setHistory((current) => mergeHistory(stored, current ?? []))
+      })
+      .catch(() => setHistory((current) => current ?? []))
+  }
+
   useEffect(() => {
     loadFolders()
+    loadHistory()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Live: a desktop row written anywhere (this tab, another tab, the
+  // desktop app) joins the card as soon as the backend announces it. The
+  // push is the newest row, so it goes on top; a fetch still in flight
+  // picks it up through its own merge when it lands.
+  useLive((envelope) => {
+    if (envelope.kind !== 'activity.created') return
+    const row = envelope.data
+    if (!row || row.action !== 'Desktop control') return
+    const pushed = {
+      id: row.id,
+      target: row.target,
+      result: row.result,
+      at: row.created_at,
+      audit: 'saved',
+    }
+    setHistory((current) => {
+      if (current === null) return [pushed]
+      if (current.some((known) => known.id === pushed.id)) return current
+      return [pushed, ...current].slice(0, 12)
+    })
+  })
 
   async function submitFolder(e) {
     e.preventDefault()
@@ -429,16 +538,31 @@ export default function DesktopControl() {
       method: 'POST',
       body: { action: 'Desktop control', target, result },
     }).then(
-      () => markAudit(id, 'saved'),
+      (row) => markAudit(id, 'saved', row?.id),
       () => markAudit(id, 'failed'),
     )
   }
 
-  function markAudit(id, audit) {
+  /**
+   * Stamps the audit outcome on a session row. A saved row also carries the
+   * server id, which both marks it as present in the history and removes the
+   * copy the live event may have delivered before the response landed.
+   */
+  function markAudit(id, audit, serverId) {
     setActions((list) =>
-      list.map((row) => (row.id === id ? { ...row, audit } : row)),
+      list.map((row) =>
+        row.id === id
+          ? { ...row, audit, ...(serverId ? { serverId } : {}) }
+          : row,
+      ),
     )
+    if (serverId) {
+      setHistory((list) => list?.filter((row) => row.id !== serverId) ?? list)
+    }
   }
+
+  // Session rows (with their audit markers) over stored history.
+  const recent = mergeActionHistory(actions, history ?? [])
 
   return (
     <div className="px-8 py-7">
@@ -571,14 +695,19 @@ export default function DesktopControl() {
             <h2 className="mb-4 text-[15.5px] font-semibold text-slate-900">
               Recent desktop actions
             </h2>
-            {actions.length === 0 ? (
+            {actions.length === 0 && history === null ? (
+              <p className="text-[13.5px] text-slate-500">
+                Loading recent actions…
+              </p>
+            ) : recent.length === 0 ? (
               <p className="text-[13.5px] text-slate-500">
                 Nothing yet — arming the control and every move, click,
-                keystroke and typed line you allow shows up here.
+                keystroke and typed line you allow shows up here, and stays
+                in your activity history.
               </p>
             ) : (
               <ul className="space-y-3.5">
-                {actions.map((action) => (
+                {recent.map((action) => (
                   <li
                     key={action.id}
                     className="flex items-center gap-4"
