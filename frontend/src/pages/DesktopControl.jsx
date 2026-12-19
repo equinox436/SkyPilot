@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   FolderPlus,
   Folder,
@@ -34,8 +34,12 @@ const numberField =
 const controlButton =
   'rounded-lg border border-slate-200 bg-white px-3 py-2 text-[13.5px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60'
 
+/** One beat of the Live toggle: a frame at most this often. */
+const LIVE_MS = 2500
+
 function LiveScreen({ onLog }) {
   const available = desktop.available()
+  const inFlight = useRef(null)
   const [frame, setFrame] = useState(null)
   const [live, setLive] = useState(false)
   const [armed, setArmed] = useState(false)
@@ -47,25 +51,54 @@ function LiveScreen({ onLog }) {
   const [text, setText] = useState('')
   const [key, setKey] = useState('Enter')
 
+  /**
+   * One frame at a time. React StrictMode runs the mount effect twice in
+   * development, and a second capture would queue behind the first — so a
+   * caller joins the frame already in flight instead of asking for another.
+   */
   async function capture() {
-    try {
-      setFrame(await desktop.captureScreen())
-      setError(null)
-    } catch (err) {
-      setError(err?.message || String(err))
-    }
+    if (inFlight.current) return inFlight.current
+    const run = (async () => {
+      try {
+        setFrame(await desktop.captureScreen())
+        setError(null)
+      } catch (err) {
+        setError(err?.message || String(err))
+      } finally {
+        inFlight.current = null
+      }
+    })()
+    inFlight.current = run
+    return run
   }
 
-  // First frame as soon as the screen opens; live mode keeps it fresh.
+  // First frame as soon as the screen opens.
   useEffect(() => {
     if (available) capture()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  /**
+   * Live mode runs on a beat, not a fixed interval: each frame waits out the
+   * rest of the 2.5s, so ticks can never pile up behind a slow capture, the
+   * first frame arrives the moment the toggle goes on, and a failed frame
+   * does not stop the next one.
+   */
   useEffect(() => {
     if (!live || !available) return undefined
-    const timer = setInterval(capture, 2500)
-    return () => clearInterval(timer)
+    let cancelled = false
+    let timer = 0
+    async function beat() {
+      const began = Date.now()
+      await capture()
+      if (cancelled) return
+      timer = setTimeout(beat, Math.max(0, LIVE_MS - (Date.now() - began)))
+    }
+    beat()
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, available])
 
@@ -77,18 +110,18 @@ function LiveScreen({ onLog }) {
   async function control(label, run) {
     if (!armed) {
       setHint('Control is off — turn it on to let actions through.')
-      onLog(label, false)
+      onLog(label, 'denied')
       return
     }
     try {
       await run()
       setHint(null)
-      onLog(label, true)
+      onLog(label, 'approved')
       capture()
     } catch (err) {
       const message = err?.message || String(err)
       setHint(message)
-      onLog(`${label} — ${message}`, false)
+      onLog(`${label} — ${message}`, 'denied')
     }
   }
 
@@ -157,6 +190,12 @@ function LiveScreen({ onLog }) {
         <span>Coordinates are pixels on that screen, origin top-left.</span>
       </div>
 
+      {error && frame ? (
+        <p className="mt-2 rounded-lg bg-amber-50 px-3.5 py-2 text-[12.5px] text-amber-800">
+          Last capture failed, showing the previous frame — {error}
+        </p>
+      ) : null}
+
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
         <div className="text-[13.5px] text-slate-600">
           <span className="font-medium text-slate-800">Mouse and keyboard</span>{' '}
@@ -164,8 +203,10 @@ function LiveScreen({ onLog }) {
         </div>
         <button
           onClick={() => {
-            setArmed((on) => !on)
+            const next = !armed
+            setArmed(next)
             setHint(null)
+            onLog(next ? 'Armed control' : 'Disarmed control', 'recorded')
           }}
           role="switch"
           aria-checked={armed}
@@ -319,29 +360,33 @@ export default function DesktopControl() {
     ])
   }
 
-  /** One row on this screen, plus the row the Activity History screen shows. */
-  function logAction(target, approved) {
+  /**
+   * One row on this screen, plus the row the Activity History screen shows.
+   * The local log is authoritative — a failed audit write must not block
+   * control — but the row then says so instead of vanishing from history
+   * without a trace.
+   */
+  function logAction(target, result) {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     setActions((list) =>
       [
-        {
-          id: `${Date.now()}-${list.length}`,
-          target,
-          approved,
-          at: new Date().toISOString(),
-        },
+        { id, target, result, at: new Date().toISOString(), audit: 'pending' },
         ...list,
       ].slice(0, 12),
     )
     api('/api/v1/activity', {
       method: 'POST',
-      body: {
-        action: 'Desktop control',
-        target,
-        result: approved ? 'approved' : 'denied',
-      },
-    }).catch(() => {
-      // The local log already has it; a failed audit write must not block control.
-    })
+      body: { action: 'Desktop control', target, result },
+    }).then(
+      () => markAudit(id, 'saved'),
+      () => markAudit(id, 'failed'),
+    )
+  }
+
+  function markAudit(id, audit) {
+    setActions((list) =>
+      list.map((row) => (row.id === id ? { ...row, audit } : row)),
+    )
   }
 
   return (
@@ -419,8 +464,8 @@ export default function DesktopControl() {
             </h2>
             {actions.length === 0 ? (
               <p className="text-[13.5px] text-slate-500">
-                Nothing yet — every move, click, keystroke and typed line you
-                allow shows up here.
+                Nothing yet — arming the control and every move, click,
+                keystroke and typed line you allow shows up here.
               </p>
             ) : (
               <ul className="space-y-3.5">
@@ -429,12 +474,28 @@ export default function DesktopControl() {
                     key={action.id}
                     className="flex items-center gap-4"
                   >
-                    <Badge tone={action.approved ? 'approved' : 'denied'}>
-                      {action.approved ? 'Approved' : 'Denied'}
+                    <Badge
+                      tone={
+                        action.result === 'recorded' ? 'neutral' : action.result
+                      }
+                    >
+                      {action.result === 'approved'
+                        ? 'Approved'
+                        : action.result === 'denied'
+                          ? 'Denied'
+                          : 'Recorded'}
                     </Badge>
                     <span className="min-w-0 flex-1 truncate text-[14px] text-slate-700">
                       {action.target}
                     </span>
+                    {action.audit === 'failed' ? (
+                      <span
+                        className="shrink-0 text-[12.5px] text-warning"
+                        title="The activity history could not be written; this row exists only in this session."
+                      >
+                        not in history
+                      </span>
+                    ) : null}
                     <span className="shrink-0 text-[13px] text-slate-500">
                       {timeAgo(action.at)}
                     </span>

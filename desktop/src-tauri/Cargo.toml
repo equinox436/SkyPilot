@@ -17,3 +17,27 @@ base64 = "0.22"
 enigo = "0.6"
 image = "0.25"
 xcap = "0.9"
+
+# A frame is resize + PNG encode, and those two run inside the image crate.
+# Unoptimized (the dev default) they take ~2.6s of a ~3s capture, which makes
+# the Live toggle miss its own 2.5s beat; optimized they drop to ~150ms while
+# our own code — the part we are debugging — stays a fast-rebuilding debug
+# build. The packaged app is release either way.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.zlib-rs]
+opt-level = 3
+[profile.dev.package.adler2]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3
+[profile.dev.package.rayon]
+opt-level = 3

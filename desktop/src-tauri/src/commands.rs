@@ -8,6 +8,7 @@ use std::io::Cursor;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+use image::ImageEncoder;
 use serde::Serialize;
 use xcap::Monitor;
 
@@ -68,20 +69,30 @@ pub fn capture_screen() -> Result<Frame, String> {
 
     let preview = if width > PREVIEW_WIDTH {
         let scaled = (f64::from(height) * f64::from(PREVIEW_WIDTH) / f64::from(width)) as u32;
-        image::imageops::resize(
-            &image,
-            PREVIEW_WIDTH,
-            scaled,
-            image::imageops::FilterType::Triangle,
-        )
+        // Box averaging visits every source pixel exactly once. The filter
+        // resize does the same job through a float kernel per tap and measured
+        // ~1.2s a frame here against ~0.45s for this; a frame has to stay well
+        // inside the Live toggle's 2.5s beat.
+        image::imageops::thumbnail(&image, PREVIEW_WIDTH, scaled)
     } else {
         image
     };
 
+    // Fast compression: PNG is lossless at every level, and this measured
+    // both quicker and smaller (140kB against 204kB) than the default.
     let mut png = Vec::new();
-    image::DynamicImage::ImageRgba8(preview)
-        .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
-        .map_err(|err| err.to_string())?;
+    image::codecs::png::PngEncoder::new_with_quality(
+        &mut Cursor::new(&mut png),
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::Adaptive,
+    )
+    .write_image(
+        preview.as_raw(),
+        preview.width(),
+        preview.height(),
+        image::ExtendedColorType::Rgba8,
+    )
+    .map_err(|err| err.to_string())?;
 
     Ok(Frame {
         width,
